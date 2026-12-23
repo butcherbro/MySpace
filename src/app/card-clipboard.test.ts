@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildPastePlan,
   buildPasteSpecs,
   clearCardClipboard,
   readCardClipboard,
+  readCardClipboardConnectors,
   setCardClipboard,
   type CopiedCard,
 } from "./card-clipboard";
@@ -124,5 +126,68 @@ describe("buildPasteSpecs", () => {
     const specs = buildPasteSpecs(copied, { x: 0, y: 0 }, "board-other", 5, makeIdGen());
     expect(specs.map((s) => s.zIndex)).toEqual([5, 6]);
     expect(specs.every((s) => s.boardId === "board-other")).toBe(true);
+  });
+
+  it("buildPastePlan orders nested groups bottom-up after leaves and remaps internal connectors", () => {
+    const copied: CopiedCard[] = [
+      { kind: "group", sourceId: "g-outer", groupSourceId: null, dx: 0, dy: 0, width: 500, height: 400, title: "Outer", colorToken: "blue" },
+      { kind: "group", sourceId: "g-inner", groupSourceId: "g-outer", dx: 20, dy: 40, width: 300, height: 220, title: "Inner", colorToken: "green" },
+      { kind: "note", sourceId: "n-1", groupSourceId: "g-inner", dx: 40, dy: 80, width: 120, height: 80, documentJson: {}, plainText: "one", colorToken: "default" },
+      { kind: "note", sourceId: "n-2", groupSourceId: "g-outer", dx: 340, dy: 80, width: 120, height: 80, documentJson: {}, plainText: "two", colorToken: "yellow" },
+    ];
+    const plan = buildPastePlan(
+      copied,
+      [
+        { fromSourceId: "n-1", toSourceId: "n-2", colorToken: "pink", arrowEnds: "both" },
+        { fromSourceId: "n-1", toSourceId: "outside", colorToken: "gray", arrowEnds: "end" },
+      ],
+      { x: -15, y: 120 },
+      "board-dest",
+      10,
+      makeIdGen(),
+    );
+
+    expect(plan.specs.map((s) => s.kind)).toEqual(["note", "note", "group", "group"]);
+    const [note1, note2, inner, outer] = plan.specs;
+    expect(note1.frame.x).toBe(40);
+    expect(note1.frame.y).toBe(200);
+    expect(inner).toMatchObject({
+      kind: "group",
+      boardId: "board-dest",
+      zIndex: 0,
+      title: "Inner",
+      colorToken: "green",
+      memberIds: [note1.id],
+    });
+    expect(outer).toMatchObject({
+      kind: "group",
+      boardId: "board-dest",
+      zIndex: 0,
+      title: "Outer",
+      colorToken: "blue",
+      memberIds: [inner.id, note2.id],
+    });
+    expect(plan.connectors).toEqual([
+      {
+        id: "new-5",
+        boardId: "board-dest",
+        fromCardId: note1.id,
+        toCardId: note2.id,
+        colorToken: "pink",
+        arrowEnds: "both",
+      },
+    ]);
+  });
+
+  it("round-trips copied connectors alongside cards", () => {
+    setCardClipboard(
+      [{ kind: "note", sourceId: "n1", dx: 0, dy: 0, width: 100, height: 80, documentJson: {}, plainText: "a", colorToken: "default" }],
+      [{ fromSourceId: "n1", toSourceId: "n2", colorToken: "blue", arrowEnds: "end" }],
+    );
+    expect(readCardClipboardConnectors()).toEqual([
+      { fromSourceId: "n1", toSourceId: "n2", colorToken: "blue", arrowEnds: "end" },
+    ]);
+    clearCardClipboard();
+    expect(readCardClipboardConnectors()).toEqual([]);
   });
 });

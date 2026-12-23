@@ -473,3 +473,87 @@ test("dragging a group onto a board tab previews it and places the group where d
   await expectMovedBy(page, "group-note-a", movedA, delta.dx, delta.dy);
   await expectMovedBy(page, "group-note-b", movedB, delta.dx, delta.dy);
 });
+
+test("copying a group and pasting it onto another board duplicates the group, its members and internal arrow, and Undo removes the copy", async ({
+  page,
+}) => {
+  await openFixture(page);
+
+  // Create an arrow between the two notes inside «Проект».
+  const noteA = node(page, "group-note-a");
+  await noteA.hover();
+  const handle = noteA.getByTestId("connector-handle");
+  await expect(handle).toBeVisible();
+  const h = await handle.boundingBox();
+  const bBox = await box(page, "group-note-b");
+  if (!h) throw new Error("connector handle not visible");
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bBox.x + bBox.width / 2, bBox.y + bBox.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect(page.getByTestId("connector")).toHaveCount(1);
+
+  // Right-click the group and choose Copy.
+  const body = await groupBodyPoint(page);
+  await page.mouse.click(body.x, body.y, { button: "right" });
+  await page.getByTestId("context-menu").getByRole("button", { name: "Copy", exact: true }).click();
+
+  // Create and open a child board, then paste under the cursor.
+  await page.getByRole("button", { name: "New board", exact: true }).click();
+  await expect(page.getByTestId("board-portal-card")).toHaveCount(1);
+  await page.locator(".board-portal-card__tile").dblclick({ force: true });
+  await expect(page.getByTestId("breadcrumbs")).toContainText("New Board");
+
+  await page.mouse.move(280, 180, { steps: 5 });
+  await page.evaluate(() => {
+    const evt = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    window.dispatchEvent(evt);
+  });
+
+  await expect(page.getByTestId("group-card")).toHaveCount(1);
+  await expect(page.getByTestId("note-card")).toHaveCount(2);
+  await expect(page.getByTestId("connector")).toHaveCount(1);
+
+  // Dragging the pasted group moves both pasted member notes by the same delta.
+  const pastedGroup = await page.getByTestId("group-card").boundingBox();
+  const pastedNote0 = await page.getByTestId("note-card").nth(0).boundingBox();
+  const pastedNote1 = await page.getByTestId("note-card").nth(1).boundingBox();
+  if (!pastedGroup || !pastedNote0 || !pastedNote1) throw new Error("pasted cards not visible");
+  await drag(page, { x: pastedGroup.x + 24, y: pastedGroup.y + pastedGroup.height - 30 }, 90, 50);
+  const movedGroup = await page.getByTestId("group-card").boundingBox();
+  if (!movedGroup) throw new Error("moved group not visible");
+  const delta = { dx: Math.round(movedGroup.x - pastedGroup.x), dy: Math.round(movedGroup.y - pastedGroup.y) };
+  await expect
+    .poll(async () => {
+      const next0 = await page.getByTestId("note-card").nth(0).boundingBox();
+      const next1 = await page.getByTestId("note-card").nth(1).boundingBox();
+      if (!next0 || !next1) return false;
+      return (
+        Math.abs(Math.round(next0.x - pastedNote0.x) - delta.dx) <= 2 &&
+        Math.abs(Math.round(next0.y - pastedNote0.y) - delta.dy) <= 2 &&
+        Math.abs(Math.round(next1.x - pastedNote1.x) - delta.dx) <= 2 &&
+        Math.abs(Math.round(next1.y - pastedNote1.y) - delta.dy) <= 2
+      );
+    })
+    .toBe(true);
+
+  // Undo twice (on-board move, then paste) removes the pasted copy while keeping the original on Home.
+  await page.locator(".canvas-surface").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect
+    .poll(async () => {
+      const back = await page.getByTestId("group-card").boundingBox();
+      if (!back) return false;
+      return Math.abs(back.x - pastedGroup.x) <= 2 && Math.abs(back.y - pastedGroup.y) <= 2;
+    })
+    .toBe(true);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.getByTestId("group-card")).toHaveCount(0);
+  await expect(page.getByTestId("note-card")).toHaveCount(0);
+  await expect(page.getByTestId("connector")).toHaveCount(0);
+
+  await page.getByTestId("breadcrumbs").getByRole("button", { name: "Home" }).click();
+  await expect(page.getByTestId("group-card")).toHaveCount(1);
+  await expect(page.getByTestId("note-card")).toHaveCount(3);
+  await expect(page.getByTestId("connector")).toHaveCount(1);
+});

@@ -200,6 +200,16 @@ selection still land in Unsorted.
   is dragged (no 25% frame-overlap fallback) and excludes portals carried inside
   the dragged group itself.
 
+## Revision 2026-12-23: copy & paste of groups
+
+Copying a group (`Cmd/Ctrl+C` or context menu «Copy») expands the selection
+with `expandMovedCardIds` to include all transitive members, nested subgroups,
+and live connectors whose endpoints both belong to the copied set. Pasting
+creates non-group items first, then group frames bottom-up (inner groups before
+outer groups, cycle-safe) with fresh `memberIds`, and finally recreates the
+internal connectors with remapped endpoint ids. All created cards, groups, and
+connectors undo together via one `TrashSelection` batch.
+
 Consequences: one nullable column, one more write only when a drop crosses a border,
 nothing for sync beyond the image key; the geometric helpers shrink to the drop rule.
 A 0.2.6 build ignores the unknown `group_id` key (`apply_card` reads named fields), so

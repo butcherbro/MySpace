@@ -1,4 +1,5 @@
 import { useCallback, type Dispatch, type SetStateAction } from "react";
+import { expandMovedCardIds } from "../canvas/group-membership";
 import { copyText } from "../services/clipboard";
 import { errorMessage } from "../services/error-message";
 import type {
@@ -6,20 +7,22 @@ import type {
   BoardShortcutDto,
   BoardSummary,
   CardDto,
+  ConnectorDto,
   EmbedCardDto,
+  GroupCardDto,
   ImageCardDto,
   NoteCardDto,
   WorkspaceGateway,
 } from "../services/workspace-gateway";
 import type { BoardViewAction } from "../state/current-board-store";
-import { setCardClipboard, type CopiedCard } from "./card-clipboard";
+import { setCardClipboard, type CopiedCard, type CopiedConnector } from "./card-clipboard";
 
 /**
  * Copy-to-clipboard actions: system-clipboard address/path/URL copies
  * ("Copy MySpace Link", "Copy File Path", "Copy URL", a board's own
  * "Copy MySpace Link") plus the canvas selection copy, which writes images to
- * the system clipboard and notes/images/portals/shortcuts to the internal
- * card clipboard for paste.
+ * the system clipboard and notes/images/portals/shortcuts/groups (with
+ * transitive members and internal connectors) to the internal card clipboard.
  *
  * Extracted from `App.tsx` unchanged (docs/plans/2026-09-26-app-tsx-split.md, step 5).
  */
@@ -29,6 +32,7 @@ export interface CopyActionsOptions {
   contextMenu: { cardId: string } | null;
   selection: string[];
   cards: CardDto[];
+  connectors?: ConnectorDto[];
   board: BoardSummary | null;
   gateway: WorkspaceGateway;
   dispatch: Dispatch<BoardViewAction>;
@@ -41,11 +45,12 @@ export interface CopyActionsController {
   handleCopySourceUrl: () => Promise<void>;
   handleCopyBoardLink: () => Promise<void>;
   handleCopySelectionImages: () => void;
+  handleCopyCards: (ids: string[]) => void;
   handleCopySelection: () => void;
 }
 
 export function useCopyActions(options: CopyActionsOptions): CopyActionsController {
-  const { contextMenu, selection, cards, board, gateway, dispatch, setPaneContextMenu } = options;
+  const { contextMenu, selection, cards, connectors, board, gateway, dispatch, setPaneContextMenu } = options;
 
   // Copy the stable MySpace address for the right-clicked card (or the current
   // board when invoked from a portal/board context). "Copy MySpace Link" is the
@@ -124,72 +129,129 @@ export function useCopyActions(options: CopyActionsOptions): CopyActionsControll
       });
   }, [selection, cards, gateway, dispatch]);
 
-  // Cmd+C over a canvas selection: fills the internal card clipboard
-  // (todo.md №15) with every copyable card (note/image) in the selection, in
-  // addition to the existing system-clipboard image copy above (unchanged).
-  const handleCopySelection = useCallback(() => {
-    const selected = selection
-      .map((id) => cards.find((c) => c.id === id))
-      .filter(
-        (c): c is NoteCardDto | ImageCardDto | BoardPortalDto | BoardShortcutDto =>
-          c != null &&
-          (c.kind === "note" ||
-            c.kind === "image" ||
-            c.kind === "board_portal" ||
-            // A broken shortcut has no target to copy.
-            (c.kind === "board_shortcut" && c.target !== null)),
-      );
-    if (selected.length > 0) {
-      const minX = Math.min(...selected.map((c) => c.frame.x));
-      const minY = Math.min(...selected.map((c) => c.frame.y));
-      const copied: CopiedCard[] = selected.map((c) => {
-        if (c.kind === "note") {
+  // Copies a list of cards (expanding any group to its transitive members and
+  // nested subgroups, plus live connectors whose endpoints both landed in the
+  // selection) into the internal card clipboard, and copies any images to the
+  // system clipboard.
+  const handleCopyCards = useCallback(
+    (ids: string[]) => {
+      const expandedIds = expandMovedCardIds(ids, cards);
+      const selected = expandedIds
+        .map((id) => cards.find((c) => c.id === id))
+        .filter(
+          (c): c is NoteCardDto | ImageCardDto | BoardPortalDto | BoardShortcutDto | GroupCardDto =>
+            c != null &&
+            (c.kind === "note" ||
+              c.kind === "image" ||
+              c.kind === "board_portal" ||
+              c.kind === "group" ||
+              // A broken shortcut has no target to copy.
+              (c.kind === "board_shortcut" && c.target !== null)),
+        );
+      if (selected.length > 0) {
+        const minX = Math.min(...selected.map((c) => c.frame.x));
+        const minY = Math.min(...selected.map((c) => c.frame.y));
+        const copiedGroupIds = new Set(
+          selected.filter((c) => c.kind === "group").map((c) => c.id),
+        );
+        const copiedIdSet = new Set(selected.map((c) => c.id));
+        const copied: CopiedCard[] = selected.map((c) => {
+          const groupSourceId = c.groupId !== null && copiedGroupIds.has(c.groupId) ? c.groupId : null;
+          if (c.kind === "note") {
+            return {
+              kind: "note",
+              sourceId: c.id,
+              groupSourceId,
+              dx: c.frame.x - minX,
+              dy: c.frame.y - minY,
+              width: c.frame.width,
+              height: c.frame.height,
+              documentJson: c.documentJson,
+              plainText: c.plainText,
+              colorToken: c.colorToken,
+            };
+          }
+          if (c.kind === "image") {
+            return {
+              kind: "image",
+              sourceId: c.id,
+              groupSourceId,
+              dx: c.frame.x - minX,
+              dy: c.frame.y - minY,
+              width: c.frame.width,
+              height: c.frame.height,
+              asset: c.asset,
+              captionJson: c.captionJson,
+              captionPlainText: c.captionPlainText,
+            };
+          }
+          if (c.kind === "board_shortcut") {
+            return {
+              kind: "shortcut",
+              sourceId: c.id,
+              groupSourceId,
+              dx: c.frame.x - minX,
+              dy: c.frame.y - minY,
+              width: c.frame.width,
+              height: c.frame.height,
+              targetBoardId: c.target!.id,
+            };
+          }
+          if (c.kind === "group") {
+            return {
+              kind: "group",
+              sourceId: c.id,
+              groupSourceId,
+              dx: c.frame.x - minX,
+              dy: c.frame.y - minY,
+              width: c.frame.width,
+              height: c.frame.height,
+              title: c.title,
+              colorToken: c.colorToken,
+            };
+          }
           return {
-            kind: "note",
+            kind: "board",
+            sourceId: c.id,
+            groupSourceId,
             dx: c.frame.x - minX,
             dy: c.frame.y - minY,
             width: c.frame.width,
             height: c.frame.height,
-            documentJson: c.documentJson,
-            plainText: c.plainText,
-            colorToken: c.colorToken,
+            sourceBoardId: c.target.id,
           };
-        }
-        if (c.kind === "image") {
-          return {
-            kind: "image",
-            dx: c.frame.x - minX,
-            dy: c.frame.y - minY,
-            width: c.frame.width,
-            height: c.frame.height,
-            asset: c.asset,
-            captionJson: c.captionJson,
-            captionPlainText: c.captionPlainText,
-          };
-        }
-        if (c.kind === "board_shortcut") {
-          return {
-            kind: "shortcut",
-            dx: c.frame.x - minX,
-            dy: c.frame.y - minY,
-            width: c.frame.width,
-            height: c.frame.height,
-            targetBoardId: c.target!.id,
-          };
-        }
-        return {
-          kind: "board",
-          dx: c.frame.x - minX,
-          dy: c.frame.y - minY,
-          width: c.frame.width,
-          height: c.frame.height,
-          sourceBoardId: c.target.id,
-        };
+        });
+        const copiedConnectors: CopiedConnector[] = (connectors ?? [])
+          .filter((conn) => copiedIdSet.has(conn.fromCardId) && copiedIdSet.has(conn.toCardId))
+          .map((conn) => ({
+            fromSourceId: conn.fromCardId,
+            toSourceId: conn.toCardId,
+            colorToken: conn.colorToken,
+            arrowEnds: conn.arrowEnds,
+          }));
+        setCardClipboard(copied, copiedConnectors);
+      }
+      const imageIds = expandedIds.filter((id) => {
+        const card = cards.find((c) => c.id === id);
+        return card?.kind === "image";
       });
-      setCardClipboard(copied);
-    }
-    handleCopySelectionImages();
-  }, [selection, cards, handleCopySelectionImages]);
+      if (imageIds.length > 0) {
+        void gateway
+          .copyImageCards({ cardIds: imageIds })
+          .catch((e) => {
+            dispatch({ type: "failed", message: errorMessage(e) });
+          });
+      }
+    },
+    [cards, connectors, gateway, dispatch],
+  );
+
+  // Cmd+C over a canvas selection: fills the internal card clipboard
+  // (todo.md №15) with every copyable card (including groups with members and
+  // internal connectors), in addition to the system-clipboard image copy.
+  const handleCopySelection = useCallback(() => {
+    handleCopyCards(selection);
+  }, [handleCopyCards, selection]);
 
   return {
     handleCopyLink,
@@ -197,6 +259,7 @@ export function useCopyActions(options: CopyActionsOptions): CopyActionsControll
     handleCopySourceUrl,
     handleCopyBoardLink,
     handleCopySelectionImages,
+    handleCopyCards,
     handleCopySelection,
   };
 }

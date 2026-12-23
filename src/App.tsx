@@ -432,11 +432,13 @@ function App() {
     handleCopySourceUrl,
     handleCopyBoardLink,
     handleCopySelectionImages,
+    handleCopyCards,
     handleCopySelection,
   } = useCopyActions({
     contextMenu,
     selection: state.selection,
     cards: state.cards,
+    connectors: state.connectors,
     board,
     gateway,
     dispatch,
@@ -733,7 +735,24 @@ function App() {
                 <ContextMenu
                   x={contextMenu.x}
                   y={contextMenu.y}
-                  actions={[...groupActions.groupMenuActions(card), deleteAction]}
+                  actions={[
+                    {
+                      id: "copy-group",
+                      label: "Copy",
+                      onSelect: () =>
+                        handleCopyCards(state.selection.includes(card.id) ? state.selection : [card.id]),
+                      section: "copy",
+                      shortcut: "Mod+C",
+                    },
+                    {
+                      id: "copy-link",
+                      label: "Copy MySpace Link",
+                      onSelect: () => void handleCopyLink(),
+                      section: "copy",
+                    },
+                    ...groupActions.groupMenuActions(card),
+                    deleteAction,
+                  ]}
                   onClose={() => setContextMenu(null)}
                   footer={footer}
                 />

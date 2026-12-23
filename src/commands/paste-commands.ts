@@ -1,7 +1,15 @@
 // Paste-cards workspace command (todo.md №15): one dispatcher entry for a
 // whole pasted group, so Cmd+Z undoes every duplicate at once.
 
-import type { BoardPortalDto, BoardShortcutDto, Frame, WorkspaceGateway } from "../services/workspace-gateway";
+import type {
+  BoardPortalDto,
+  BoardShortcutDto,
+  ConnectorArrowEnds,
+  ConnectorDto,
+  Frame,
+  GroupCreatedReceipt,
+  WorkspaceGateway,
+} from "../services/workspace-gateway";
 import type { WorkspaceCommand } from "./workspace-command";
 import type { TrashItem } from "./trash-commands";
 
@@ -59,7 +67,32 @@ export interface PasteShortcutSpec {
   targetBoardId: string;
 }
 
-export type PasteCardSpec = PasteNoteSpec | PasteImageSpec | PasteBoardSpec | PasteShortcutSpec;
+export interface PasteGroupSpec {
+  kind: "group";
+  id: string;
+  boardId: string;
+  frame: Frame;
+  zIndex: number;
+  title: string;
+  colorToken: string;
+  memberIds: string[];
+}
+
+export interface PasteConnectorSpec {
+  id: string;
+  boardId: string;
+  fromCardId: string;
+  toCardId: string;
+  colorToken: string;
+  arrowEnds: ConnectorArrowEnds;
+}
+
+export type PasteCardSpec =
+  | PasteNoteSpec
+  | PasteImageSpec
+  | PasteBoardSpec
+  | PasteShortcutSpec
+  | PasteGroupSpec;
 
 /**
  * Maps a paste spec's own `kind` (which names the clipboard shape, e.g.
@@ -73,22 +106,24 @@ const PASTE_KIND_TO_TRASH_KIND: Record<PasteCardSpec["kind"], TrashItem["kind"]>
   image: "image",
   board: "board_portal",
   shortcut: "board_shortcut",
+  group: "group",
 };
 
 /**
- * Creates a group of pasted cards (notes/images/board duplicates) as one
- * gesture. Notes carry their documentJson/plainText plus a follow-up color
- * write (creation itself has no color field); images reuse the source asset
- * id — several cards can point at one asset, and the backend GC already
- * counts owners by `image_cards.asset_id`, so this never risks deleting a
- * shared asset. A board spec's copy is itself atomic and recursive
- * (ADR-0009); its resulting portal DTO is returned from `execute` so the
- * caller can place it on the canvas with the backend-assigned title/counts,
- * which — unlike a note/image — cannot be predicted client-side.
+ * Creates a group of pasted cards (notes/images/board duplicates/groups and
+ * their internal connectors) as one gesture. Notes carry their
+ * documentJson/plainText plus a follow-up color write (creation itself has no
+ * color field); images reuse the source asset id — several cards can point at
+ * one asset, and the backend GC already counts owners by
+ * `image_cards.asset_id`, so this never risks deleting a shared asset. A board
+ * spec's copy is itself atomic and recursive (ADR-0009); its resulting portal
+ * DTO is returned from `execute` so the caller can place it on the canvas with
+ * the backend-assigned title/counts, which — unlike a note/image — cannot be
+ * predicted client-side.
  *
- * `undo` trashes every created card/board in a single batch (one Trash entry,
- * one restore), matching `TrashSelectionCommand`. A board spec contributes
- * `{ id: newBoardId, kind: "board_portal" }`, the same shape
+ * `undo` trashes every created card/board/group in a single batch (one Trash
+ * entry, one restore), matching `TrashSelectionCommand`. A board spec
+ * contributes `{ id: newBoardId, kind: "board_portal" }`, the same shape
  * `handleDeleteSelection` already sends for a live portal — `trashSelection`
  * resolves a `"board_portal"` item by board id, not portal card id.
  */
@@ -97,6 +132,10 @@ export interface PasteCardsResult {
   /** Pasted shortcuts (todo.md №17), same reasoning as `portals`: the
    * target board's live identity is backend-assigned, not client-predicted. */
   shortcuts: BoardShortcutDto[];
+  /** Pasted groups (ADR-0013), carrying each member's post-group revision. */
+  groups: GroupCreatedReceipt[];
+  /** Pasted internal connectors whose endpoints both landed in this batch. */
+  connectors: ConnectorDto[];
 }
 
 export class PasteCardsCommand implements WorkspaceCommand<PasteCardsResult> {
@@ -107,6 +146,7 @@ export class PasteCardsCommand implements WorkspaceCommand<PasteCardsResult> {
   constructor(
     id: string,
     private specs: PasteCardSpec[],
+    private connectorSpecs: PasteConnectorSpec[] = [],
   ) {
     this.id = id;
   }
@@ -115,10 +155,12 @@ export class PasteCardsCommand implements WorkspaceCommand<PasteCardsResult> {
     if (this.trashBatchId) {
       await gateway.restoreTrashBatch(this.trashBatchId);
       this.trashBatchId = null;
-      return { portals: [], shortcuts: [] };
+      return { portals: [], shortcuts: [], groups: [], connectors: [] };
     }
     const portals: BoardPortalDto[] = [];
     const shortcuts: BoardShortcutDto[] = [];
+    const groups: GroupCreatedReceipt[] = [];
+    const connectors: ConnectorDto[] = [];
     for (const spec of this.specs) {
       if (spec.kind === "note") {
         await gateway.createNote({
@@ -149,6 +191,17 @@ export class PasteCardsCommand implements WorkspaceCommand<PasteCardsResult> {
           targetBoardId: spec.targetBoardId,
         });
         shortcuts.push(created);
+      } else if (spec.kind === "group") {
+        const receipt = await gateway.createGroup({
+          id: spec.id,
+          boardId: spec.boardId,
+          frame: spec.frame,
+          zIndex: spec.zIndex,
+          title: spec.title,
+          colorToken: spec.colorToken,
+          memberIds: spec.memberIds,
+        });
+        groups.push(receipt);
       } else {
         const receipt = await gateway.duplicateBoard({
           sourceBoardId: spec.sourceBoardId,
@@ -160,7 +213,18 @@ export class PasteCardsCommand implements WorkspaceCommand<PasteCardsResult> {
         portals.push(receipt.portal);
       }
     }
-    return { portals, shortcuts };
+    for (const conn of this.connectorSpecs) {
+      const created = await gateway.createConnector({
+        id: conn.id,
+        boardId: conn.boardId,
+        fromCardId: conn.fromCardId,
+        toCardId: conn.toCardId,
+        colorToken: conn.colorToken,
+        arrowEnds: conn.arrowEnds,
+      });
+      connectors.push(created);
+    }
+    return { portals, shortcuts, groups, connectors };
   }
 
   async undo(gateway: WorkspaceGateway): Promise<void> {

@@ -6,13 +6,15 @@ import type {
   BoardShortcutDto,
   BoardSummary,
   CardDto,
+  ConnectorDto,
   EmbedCardDto,
+  GroupCardDto,
   ImageCardDto,
   NoteCardDto,
   WorkspaceGateway,
 } from "../services/workspace-gateway";
 import type { CurrentBoardAction } from "../state/current-board-store";
-import { clearCardClipboard, readCardClipboard } from "./card-clipboard";
+import { clearCardClipboard, readCardClipboard, readCardClipboardConnectors } from "./card-clipboard";
 import { useCopyActions, type CopyActionsOptions } from "./use-copy-actions";
 
 const mocks = vi.hoisted(() => ({
@@ -162,6 +164,7 @@ function harness(
     contextMenu?: CopyActionsOptions["contextMenu"];
     selection?: string[];
     cards?: CardDto[];
+    connectors?: ConnectorDto[];
     board?: BoardSummary | null;
     resolveAssetPath?: ReturnType<typeof vi.fn>;
     copyImageCards?: ReturnType<typeof vi.fn>;
@@ -173,6 +176,7 @@ function harness(
   const dispatch = vi.fn<(action: CurrentBoardAction) => void>();
   const setPaneContextMenu = vi.fn();
   const cards = overrides.cards ?? [];
+  const connectors = overrides.connectors ?? [];
   const contextMenu = overrides.contextMenu === undefined ? { cardId: "card-1" } : overrides.contextMenu;
   const selection = overrides.selection ?? [];
   const currentBoard = overrides.board === undefined ? board() : overrides.board;
@@ -182,6 +186,7 @@ function harness(
       contextMenu,
       selection,
       cards,
+      connectors,
       board: currentBoard,
       gateway,
       dispatch,
@@ -492,6 +497,90 @@ describe("useCopyActions", () => {
 
       expect(readCardClipboard()).toBeNull();
       expect(test.copyImageCards).not.toHaveBeenCalled();
+    });
+
+    it("expands a selected group to its nested members, captures only internal connectors, and copies inner images", () => {
+      const outer: GroupCardDto = {
+        kind: "group",
+        id: "g-outer",
+        boardId: "home",
+        frame: { x: 100, y: 100, width: 500, height: 360 },
+        zIndex: 0,
+        revision: 1,
+        groupId: null,
+        createdAt: 0,
+        title: "Outer",
+        colorToken: "blue",
+      };
+      const inner: GroupCardDto = {
+        kind: "group",
+        id: "g-inner",
+        boardId: "home",
+        frame: { x: 120, y: 140, width: 260, height: 220 },
+        zIndex: 0,
+        revision: 1,
+        groupId: "g-outer",
+        createdAt: 0,
+        title: "Inner",
+        colorToken: "green",
+      };
+      const memberNote = note({ id: "n-in", groupId: "g-inner", frame: { x: 140, y: 180, width: 140, height: 80 } });
+      const memberImage = image({ id: "img-in", groupId: "g-outer", frame: { x: 400, y: 180, width: 140, height: 80 } });
+      const outsideNote = note({ id: "n-out", groupId: null, frame: { x: 800, y: 100, width: 140, height: 80 } });
+      const internalConnector: ConnectorDto = {
+        id: "c-int",
+        boardId: "home",
+        fromCardId: "n-in",
+        toCardId: "img-in",
+        colorToken: "pink",
+        arrowEnds: "both",
+        label: null,
+        revision: 1,
+        createdAt: 0,
+        updatedAt: 0,
+      };
+      const externalConnector: ConnectorDto = {
+        id: "c-ext",
+        boardId: "home",
+        fromCardId: "n-in",
+        toCardId: "n-out",
+        colorToken: "gray",
+        arrowEnds: "end",
+        label: null,
+        revision: 1,
+        createdAt: 0,
+        updatedAt: 0,
+      };
+
+      const test = harness({
+        selection: ["g-outer"],
+        cards: [outer, inner, memberNote, memberImage, outsideNote],
+        connectors: [internalConnector, externalConnector],
+      });
+
+      act(() => {
+        test.result.current.handleCopySelection();
+      });
+
+      const copied = readCardClipboard() ?? [];
+      expect(copied.map((c) => c.sourceId)).toEqual(["g-outer", "g-inner", "n-in", "img-in"]);
+      expect(copied.find((c) => c.sourceId === "g-outer")).toMatchObject({
+        kind: "group",
+        dx: 0,
+        dy: 0,
+        groupSourceId: null,
+        title: "Outer",
+        colorToken: "blue",
+      });
+      expect(copied.find((c) => c.sourceId === "n-in")).toMatchObject({
+        dx: 40,
+        dy: 80,
+        groupSourceId: "g-inner",
+      });
+      expect(readCardClipboardConnectors()).toEqual([
+        { fromSourceId: "n-in", toSourceId: "img-in", colorToken: "pink", arrowEnds: "both" },
+      ]);
+      expect(test.copyImageCards).toHaveBeenCalledWith({ cardIds: ["img-in"] });
     });
   });
 });

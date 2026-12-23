@@ -1,7 +1,7 @@
 import { useCallback, type Dispatch, type RefObject } from "react";
 import { documentToPlainText, plainTextToDocument } from "../editor/document-codec";
 import { htmlToDocument } from "../editor/html-to-document";
-import { PasteCardsCommand, type PasteCardSpec } from "../commands/paste-commands";
+import { PasteCardsCommand } from "../commands/paste-commands";
 import type { CommandDispatcher } from "../commands/command-dispatcher";
 import { errorMessage } from "../services/error-message";
 import type { IdGenerator } from "../services/id-generator";
@@ -17,7 +17,7 @@ import type {
 } from "../services/workspace-gateway";
 import type { BoardViewAction } from "../state/current-board-store";
 import type { CardWrites } from "../state/card-writes";
-import { buildPasteSpecs, readCardClipboard, type CopiedCard } from "./card-clipboard";
+import { buildPastePlan, readCardClipboard, readCardClipboardConnectors, type CopiedCard } from "./card-clipboard";
 
 /**
  * Paste orchestration that feeds `useCanvasPaste` (todo.md №15/№18/№23): the
@@ -157,21 +157,29 @@ export function usePasteActions(options: PasteActionsOptions): PasteActionsContr
     if (!board) return false;
     const copied = readCardClipboard();
     if (!copied || copied.length === 0) return false;
+    const copiedConnectors = readCardClipboardConnectors();
     const cursor = lastCanvasPointRef.current ?? fallbackPastePosition();
     const baseZ = cardsRef.current.length;
-    const specs: PasteCardSpec[] = buildPasteSpecs(copied, cursor, board.id, baseZ, () =>
-      idGenerator.nextId(),
+    const { specs, connectors: connectorSpecs } = buildPastePlan(
+      copied,
+      copiedConnectors,
+      cursor,
+      board.id,
+      baseZ,
+      () => idGenerator.nextId(),
     );
     const assetById = new Map(
       copied.filter((c): c is Extract<CopiedCard, { kind: "image" }> => c.kind === "image").map((c) => [c.asset.id, c.asset]),
     );
     void (async () => {
       try {
-        const { portals, shortcuts } = await dispatcher.execute(
-          new PasteCardsCommand(idGenerator.nextId(), specs),
+        const result = await dispatcher.execute(
+          new PasteCardsCommand(idGenerator.nextId(), specs, connectorSpecs),
         );
+        const { portals, shortcuts, groups = [], connectors = [] } = result;
         const portalById = new Map(portals.map((p) => [p.id, p]));
         const shortcutById = new Map(shortcuts.map((s) => [s.id, s]));
+        const groupReceiptById = new Map(groups.map((g) => [g.group.id, g]));
         for (const spec of specs) {
           if (spec.kind === "note") {
             const card: NoteCardDto = {
@@ -209,6 +217,18 @@ export function usePasteActions(options: PasteActionsOptions): PasteActionsContr
             const card = shortcutById.get(spec.id);
             if (!card) continue; // unreachable: one receipt per shortcut spec
             cardWrites.apply({ type: "cardAdded", card });
+          } else if (spec.kind === "group") {
+            const receipt = groupReceiptById.get(spec.id);
+            if (!receipt) continue;
+            cardWrites.apply({ type: "cardAdded", card: receipt.group });
+            for (const member of receipt.members) {
+              cardWrites.apply({
+                type: "cardGrouped",
+                id: member.id,
+                revision: member.revision,
+                groupId: receipt.group.id,
+              });
+            }
           } else {
             // Duplicate-board's title/counts are backend-assigned (ADR-0009):
             // pasted here, not predicted, unlike note/image above.
@@ -216,6 +236,9 @@ export function usePasteActions(options: PasteActionsOptions): PasteActionsContr
             if (!card) continue; // unreachable: one receipt per board spec
             cardWrites.apply({ type: "cardAdded", card });
           }
+        }
+        for (const connector of connectors) {
+          cardWrites.apply({ type: "connectorCreated", connector });
         }
       } catch (e) {
         dispatch({ type: "failed", message: errorMessage(e) });
