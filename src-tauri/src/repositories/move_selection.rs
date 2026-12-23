@@ -20,8 +20,13 @@ pub fn read_selection_pre_state(
     for item in &input.cards {
         let state = conn
             .query_row(
-                "SELECT kind, board_id, x, y, width, height, unsorted, revision FROM cards
-                 WHERE id = ?1 AND deleted_at IS NULL",
+                "SELECT c.kind, c.board_id, c.x, c.y, c.width, c.height, c.unsorted, c.revision,
+                        c.group_id,
+                        (SELECT grp.id FROM cards grp
+                         WHERE c.unsorted = 0 AND grp.id = c.group_id AND grp.kind = 'group'
+                           AND grp.board_id = c.board_id AND grp.deleted_at IS NULL AND grp.unsorted = 0) AS effective_group_id
+                 FROM cards c
+                 WHERE c.id = ?1 AND c.deleted_at IS NULL",
                 [item.id.as_str()],
                 |row| {
                     Ok(SelectedCardState {
@@ -36,6 +41,8 @@ pub fn read_selection_pre_state(
                         },
                         unsorted: row.get::<_, i64>(6)? == 1,
                         revision: row.get(7)?,
+                        stored_group_id: row.get(8)?,
+                        effective_group_id: row.get(9)?,
                     })
                 },
             )
@@ -60,9 +67,18 @@ pub fn read_selection_pre_state(
             )
             .optional()?
             .ok_or_else(|| WorkspaceError::NotFound(item.board_id.clone()))?;
-        let (portal_card_id, portal_frame, portal_revision) = conn
+        let (
+            portal_card_id,
+            portal_frame,
+            portal_revision,
+            portal_stored_group_id,
+            portal_effective_group_id,
+        ) = conn
             .query_row(
-                "SELECT c.id, c.x, c.y, c.width, c.height, c.revision
+                "SELECT c.id, c.x, c.y, c.width, c.height, c.revision, c.group_id,
+                        (SELECT grp.id FROM cards grp
+                         WHERE c.unsorted = 0 AND grp.id = c.group_id AND grp.kind = 'group'
+                           AND grp.board_id = c.board_id AND grp.deleted_at IS NULL AND grp.unsorted = 0) AS effective_group_id
                  FROM board_portal_cards p JOIN cards c ON c.id = p.card_id
                  WHERE p.target_board_id = ?1 AND c.deleted_at IS NULL",
                 [item.board_id.as_str()],
@@ -76,6 +92,8 @@ pub fn read_selection_pre_state(
                             height: row.get(4)?,
                         },
                         row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
                     ))
                 },
             )
@@ -93,6 +111,8 @@ pub fn read_selection_pre_state(
             portal_card_id,
             portal_frame,
             portal_revision,
+            portal_stored_group_id,
+            portal_effective_group_id,
         });
     }
 

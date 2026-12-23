@@ -363,11 +363,15 @@ export function CanvasAdapter({
   const draggingCardIdRef = useRef<string | null>(null);
   // Перетаскивание с группой: члены групп (хранимый состав на старте жеста), которых
   // React Flow сам не двигает, и их стартовые позиции; `anchor` — узел под
-  // указателем, по его смещению двигаются члены.
+  // указателем, по его смещению двигаются члены. `dragged` помнит старт самих
+  // перетаскиваемых узлов для отката при переносе на другую доску.
   const groupDragRef = useRef<{
     anchorId: string;
     anchorStart: { x: number; y: number };
     members: Map<string, { x: number; y: number }>;
+    dragged: Map<string, { x: number; y: number }>;
+    expandedIds: string[];
+    excludedPortalIds: ReadonlySet<string>;
   } | null>(null);
 
   const cleanupWindowDragListeners = () => {
@@ -470,16 +474,18 @@ export function CanvasAdapter({
   const portalAtPoint = (
     node: Node<CardNodeData>,
     cursor: { x: number; y: number } | null,
+    options?: { excludedIds?: ReadonlySet<string>; cursorOnly?: boolean },
   ): CanvasCard | null => {
     const source = cards.find((c) => c.id === node.id);
     if (!source) return null;
+    const excluded = options?.excludedIds;
 
     if (cursor) {
       let cursorHit: CanvasCard | null = null;
       let bestZ = -Infinity;
       for (const c of cards) {
         if (c.kind !== "board_portal" || !c.targetBoardId) continue;
-        if (c.id === source.id) continue; // never drop onto itself
+        if (c.id === source.id || excluded?.has(c.id)) continue; // never drop onto itself or a dragged member
         const { frame } = c;
         const inside =
           cursor.x >= frame.x &&
@@ -494,6 +500,8 @@ export function CanvasAdapter({
       if (cursorHit) return cursorHit;
     }
 
+    if (options?.cursorOnly) return null;
+
     const rect = {
       x: node.position.x,
       y: node.position.y,
@@ -505,7 +513,7 @@ export function CanvasAdapter({
     let bestRatio = 0;
     for (const c of cards) {
       if (c.kind !== "board_portal" || !c.targetBoardId) continue;
-      if (c.id === source.id) continue; // never drop onto itself
+      if (c.id === source.id || excluded?.has(c.id)) continue; // never drop onto itself or a dragged member
       const ratio = frameIntersectionRatio(rect, c.frame);
       if (ratio > bestRatio) {
         bestRatio = ratio;
@@ -595,7 +603,7 @@ export function CanvasAdapter({
     // consumed (pinned to Quick Boards / moved to a portal), stop here and do
     // not also persist a plain reposition.
     if (events.onCardDragEnd?.()) {
-      if (groupDrag) restoreGroupMembers(groupDrag.members);
+      if (groupDrag) restoreGroupPositions(groupDrag);
       return;
     }
 
@@ -603,14 +611,23 @@ export function CanvasAdapter({
     // drag is over, cleanup above already ran, and nothing is left to persist.
     if (ids.length === 0) return;
 
+    const expandedIds = groupDrag
+      ? [...new Set([...ids, ...groupDrag.members.keys()])]
+      : ids;
+
     // Drop onto a portal: if the dragged card (or group) lands inside a board
-    // portal, move the whole selection there instead of repositioning. Жест с
-    // группой в v1 только перемещает по доске (см. handleNodeDragStart).
+    // portal, move the whole selection (with group members) there instead of
+    // repositioning. Для жеста с группой цель определяется только по курсору,
+    // чтобы край большой рамки не задел соседний портал при обычном сдвиге.
     const dragged = nodesRef.current.find((n) => n.id === ids[0]);
-    if (dragged && !groupDrag) {
-      const portal = portalAtPoint(dragged, cursorPoint);
+    if (dragged) {
+      const portal = portalAtPoint(dragged, cursorPoint, {
+        excludedIds: new Set(expandedIds),
+        cursorOnly: Boolean(groupDrag),
+      });
       if (portal?.targetBoardId) {
-        events.onCardsDroppedOnPortal?.(ids, portal.targetBoardId);
+        if (groupDrag) restoreGroupPositions(groupDrag);
+        events.onCardsDroppedOnPortal?.(expandedIds, portal.targetBoardId);
         return;
       }
     }
@@ -706,8 +723,6 @@ export function CanvasAdapter({
   const handleNodeDrag = (event: React.MouseEvent | MouseEvent | TouchEvent, node: Node<CardNodeData>) => {
     const groupDrag = groupDragRef.current;
     if (groupDrag) {
-      // Жест с группой: члены следуют за рамкой; порталы, хлебные крошки и
-      // вкладки как цели броска в v1 не участвуют.
       // Группа без членов: не трогаем state на каждом кадре — иначе каждый
       // шаг указателя пересобирал бы массив узлов и перерисовывал холст.
       if (node.id === groupDrag.anchorId && groupDrag.members.size > 0) {
@@ -720,12 +735,14 @@ export function CanvasAdapter({
           }),
         );
       }
-      return;
     }
     // The hover highlight must resolve the same way the eventual drop will
-    // (cursor-first, overlap fallback) — otherwise the highlighted portal
-    // would lie about where the card is about to land.
-    const portal = portalAtPoint(node, cursorFlowPoint(event));
+    // (cursor-first, overlap fallback; cursor-only for groups) — otherwise the
+    // highlighted portal would lie about where the card is about to land.
+    const portal = portalAtPoint(node, cursorFlowPoint(event), {
+      excludedIds: groupDrag?.excludedPortalIds,
+      cursorOnly: Boolean(groupDrag),
+    });
     const portalId = portal?.id ?? null;
     if (portalId !== highlightedPortalRef.current) {
       highlightedPortalRef.current = portalId;
@@ -764,10 +781,25 @@ export function CanvasAdapter({
       }
     }
     const hasGroup = draggedIds.some((id) => cards.find((c) => c.id === id)?.kind === "group");
-    groupDragRef.current = hasGroup ? { anchorId: node.id, anchorStart: { ...node.position }, members } : null;
-    // Перенос группы на другую доску (портал, крошки, вкладка) в v1 не
-    // поддержан: её члены остались бы здесь. Такой жест — только перемещение.
-    if (hasGroup) return;
+    if (hasGroup) {
+      const draggedStart = new Map<string, { x: number; y: number }>();
+      for (const id of draggedIds) {
+        const draggedNode = nodesRef.current.find((n) => n.id === id);
+        const position = draggedNode?.position ?? cards.find((c) => c.id === id)?.frame;
+        if (position) draggedStart.set(id, { x: position.x, y: position.y });
+      }
+      const expandedIds = [...new Set([...draggedIds, ...members.keys()])];
+      groupDragRef.current = {
+        anchorId: node.id,
+        anchorStart: { ...node.position },
+        members,
+        dragged: draggedStart,
+        expandedIds,
+        excludedPortalIds: new Set(expandedIds),
+      };
+    } else {
+      groupDragRef.current = null;
+    }
 
     const report = (e: PointerEvent) => {
       const cardId = draggingCardIdRef.current;
@@ -791,12 +823,13 @@ export function CanvasAdapter({
     }
   };
 
-  // Жест не закончился перемещением: члены групп возвращаются на места.
-  const restoreGroupMembers = (members: Map<string, { x: number; y: number }>) => {
-    if (members.size === 0) return;
+  // Жест не закончился обычным перемещением: рамка и её члены возвращаются на
+  // стартовые места (на случай отмены или отказа бэкенда).
+  const restoreGroupPositions = (groupDrag: NonNullable<typeof groupDragRef.current>) => {
+    if (groupDrag.members.size === 0 && groupDrag.dragged.size === 0) return;
     setNodes((prev) =>
       prev.map((n) => {
-        const start = members.get(n.id);
+        const start = groupDrag.members.get(n.id) ?? groupDrag.dragged.get(n.id);
         return start ? { ...n, position: start } : n;
       }),
     );

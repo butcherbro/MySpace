@@ -563,6 +563,7 @@ fn a_selection_moved_to_another_board_loses_its_connectors() {
             }],
             boards: vec![],
             leaf_placement: SelectionLeafPlacement::Unsorted,
+            group_anchor: None,
         },
     )
     .unwrap();

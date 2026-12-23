@@ -4,6 +4,7 @@ import type { IdGenerator } from "../services/id-generator";
 import type { CommandDispatcher } from "../commands/command-dispatcher";
 import { MoveCardsCommand, MoveCardToBoardCommand, type MovedCard } from "../commands/card-commands";
 import { MoveBoardCommand } from "../commands/board-commands";
+import { expandMovedCardIds, singleRootGroupId } from "../canvas/group-membership";
 import { moveSelectionOntoBoard } from "../canvas/move-selection-onto-board";
 import type { useCrossBoardDragSession } from "../canvas/use-cross-board-drag";
 import type { CardsMoved } from "../canvas/canvas-types";
@@ -97,14 +98,109 @@ export function useCardDrop(deps: CardDropDeps) {
     [idGenerator, dispatcher, dispatch, cardWrites, queueRef, cardsRef],
   );
 
+  // Group drop onto a board (portal or breadcrumb): leaf cards move as one batch
+  // into the target's Unsorted panel; groups move with all members onto the
+  // target canvas; board portals reparent in the same transaction.
+  const handleCardsDroppedOnBoard = useCallback(
+    (ids: string[], targetBoardId: string) => {
+      const expandedIds = expandMovedCardIds(ids, cardsRef.current);
+      const cards = expandedIds
+        .map((id) => cardsRef.current.find((c) => c.id === id))
+        .filter((c): c is CardDto => Boolean(c));
+
+      const leafCards = cards.filter((c) => c.kind !== "board_portal");
+      // The destination board is NOT filtered out here: ADR-0007 makes the
+      // backend refuse the whole operation when the selection contains it, so the
+      // user gets a reason instead of a silently shrunken selection.
+      const portals = cards.filter((c): c is BoardPortalDto => c.kind === "board_portal");
+
+      if (leafCards.length > 0 || portals.length > 0) {
+        // One atomic call for the whole selection, and the state is mirrored from
+        // the receipt the backend returned rather than recomputed locally.
+        const currentBoardId = boardRef.current?.id;
+        // moveSelectionOntoBoard refreshes each leaf's revision via readCard and
+        // retries once on a stale-revision refusal: a draft save (blur flush) can
+        // still land in the gap between that refresh and the move's own IPC call,
+        // especially for a large note whose write is slower than the drag gesture
+        // (tasks/lessons.md 2026-09-08; tasks/lessons.md 2026-09-18).
+        void moveSelectionOntoBoard({
+          gateway,
+          dispatcher,
+          idGenerator,
+          targetBoardId,
+          leafCards,
+          portals: portals.map((p) => ({
+            boardId: p.target.id,
+            boardRevision: p.target.boardRevision,
+            portalRevision: p.revision,
+            portalCardId: p.id,
+          })),
+        })
+          .then((receipt) => {
+            if (receipt.cards.length > 0) {
+              if (receipt.targetBoardId === currentBoardId) {
+                for (const card of receipt.cards) {
+                  if (card.destinationUnsorted === false && card.destinationFrame) {
+                    cardWrites.apply({
+                      type: "cardMoved",
+                      id: card.id,
+                      revision: card.afterRevision,
+                      frame: card.destinationFrame,
+                      groupId: card.destinationGroupId ?? null,
+                    });
+                  } else {
+                    cardWrites.apply({ type: "cardMovedToUnsorted", id: card.id, revision: card.afterRevision });
+                  }
+                }
+              } else {
+                cardWrites.apply({ type: "cardsRemoved", ids: receipt.cards.map((card) => card.id) });
+              }
+            }
+            // Дроп на крошку открытой доски: портал остаётся здесь, но бэкенд
+            // переставил его и поднял обе ревизии — без этого он висит на старом
+            // месте до перезагрузки, а следующий его перенос падает с stale_revision.
+            if (receipt.targetBoardId === currentBoardId) {
+              for (const board of receipt.boards) {
+                cardWrites.apply({
+                  type: "portalMoved",
+                  id: board.portalCardId,
+                  revision: board.afterPortalRevision,
+                  boardRevision: board.afterBoardRevision,
+                  frame: board.destinationPortalFrame,
+                  groupId: board.destinationPortalGroupId ?? null,
+                });
+              }
+            }
+            const departed = receipt.boards
+              .filter(
+                (board) =>
+                  board.previousParentBoardId === currentBoardId &&
+                  receipt.targetBoardId !== currentBoardId,
+              )
+              .map((board) => board.portalCardId);
+            if (departed.length > 0) cardWrites.apply({ type: "cardsRemoved", ids: departed });
+          })
+          .catch((err) => {
+            dispatch({ type: "failed", message: errorMessage(err) });
+          });
+      }
+    },
+    [gateway, dispatcher, idGenerator, dispatch, cardWrites, cardsRef, boardRef],
+  );
+
   // Moving a card onto a board portal. A leaf card (note/image/embed) changes
-  // board via moveCardToBoard; a board_portal reparents the underlying board via
-  // the undoable MoveBoardCommand. After a successful move the card no longer
-  // belongs to the current projection, so remove it from local state.
+  // board via moveSelectionOntoBoard; a group delegates to the batch handler
+  // so all its members move with it; a board_portal reparents the underlying
+  // board via the undoable MoveBoardCommand.
   const handleCardDroppedOnPortal = useCallback(
     (cardId: string, targetBoardId: string) => {
       const card = cardsRef.current.find((c) => c.id === cardId);
       if (!card) return;
+
+      if (card.kind === "group") {
+        handleCardsDroppedOnBoard([cardId], targetBoardId);
+        return;
+      }
 
       if (card.kind === "board_portal") {
         const portal = card;
@@ -168,83 +264,7 @@ export function useCardDrop(deps: CardDropDeps) {
           dispatch({ type: "failed", message: errorMessage(err) });
         });
     },
-    [gateway, dispatcher, idGenerator, dispatch, cardWrites, cardsRef, boardRef],
-  );
-
-  // Group drop onto a board (portal or breadcrumb): leaf cards move as one batch
-  // into the target's Unsorted panel; board portals reparent one by one.
-  const handleCardsDroppedOnBoard = useCallback(
-    (ids: string[], targetBoardId: string) => {
-      const cards = ids
-        .map((id) => cardsRef.current.find((c) => c.id === id))
-        .filter((c): c is CardDto => Boolean(c));
-
-      const leafCards = cards.filter((c) => c.kind !== "board_portal");
-      // The destination board is NOT filtered out here: ADR-0007 makes the
-      // backend refuse the whole operation when the selection contains it, so the
-      // user gets a reason instead of a silently shrunken selection.
-      const portals = cards.filter((c): c is BoardPortalDto => c.kind === "board_portal");
-
-      if (leafCards.length > 0 || portals.length > 0) {
-        // One atomic call for the whole selection, and the state is mirrored from
-        // the receipt the backend returned rather than recomputed locally.
-        const currentBoardId = boardRef.current?.id;
-        // moveSelectionOntoBoard refreshes each leaf's revision via readCard and
-        // retries once on a stale-revision refusal: a draft save (blur flush) can
-        // still land in the gap between that refresh and the move's own IPC call,
-        // especially for a large note whose write is slower than the drag gesture
-        // (tasks/lessons.md 2026-09-08; tasks/lessons.md 2026-09-18).
-        void moveSelectionOntoBoard({
-          gateway,
-          dispatcher,
-          idGenerator,
-          targetBoardId,
-          leafCards,
-          portals: portals.map((p) => ({
-            boardId: p.target.id,
-            boardRevision: p.target.boardRevision,
-            portalRevision: p.revision,
-          })),
-        })
-          .then((receipt) => {
-            if (receipt.cards.length > 0) {
-              if (receipt.targetBoardId === currentBoardId) {
-                for (const card of receipt.cards) {
-                  cardWrites.apply({ type: "cardMovedToUnsorted", id: card.id, revision: card.afterRevision });
-                }
-              } else {
-                cardWrites.apply({ type: "cardsRemoved", ids: receipt.cards.map((card) => card.id) });
-              }
-            }
-            // Дроп на крошку открытой доски: портал остаётся здесь, но бэкенд
-            // переставил его и поднял обе ревизии — без этого он висит на старом
-            // месте до перезагрузки, а следующий его перенос падает с stale_revision.
-            if (receipt.targetBoardId === currentBoardId) {
-              for (const board of receipt.boards) {
-                cardWrites.apply({
-                  type: "portalMoved",
-                  id: board.portalCardId,
-                  revision: board.afterPortalRevision,
-                  boardRevision: board.afterBoardRevision,
-                  frame: board.destinationPortalFrame,
-                });
-              }
-            }
-            const departed = receipt.boards
-              .filter(
-                (board) =>
-                  board.previousParentBoardId === currentBoardId &&
-                  receipt.targetBoardId !== currentBoardId,
-              )
-              .map((board) => board.portalCardId);
-            if (departed.length > 0) cardWrites.apply({ type: "cardsRemoved", ids: departed });
-          })
-          .catch((err) => {
-            dispatch({ type: "failed", message: errorMessage(err) });
-          });
-      }
-    },
-    [gateway, dispatcher, idGenerator, dispatch, cardWrites, cardsRef, boardRef],
+    [gateway, dispatcher, idGenerator, dispatch, cardWrites, cardsRef, boardRef, handleCardsDroppedOnBoard],
   );
 
   const handleCardDragEnd = useCallback((): boolean => {
@@ -259,9 +279,10 @@ export function useCardDrop(deps: CardDropDeps) {
       if (resolved && drag && target && gc) {
         const frame = resolved.frame;
 
-          // Group move onto a tab: every leaf card goes into the target's
-          // Unsorted panel as one batch; any board portals reparent one by one.
-          if (drag.cardIds.length > 1) {
+          // Group move onto a tab (or a single group card, even empty): every
+          // group block lands on the target canvas keeping relative layout;
+          // loose leaf cards go into Unsorted; board portals reparent atomically.
+          if (drag.cardIds.length > 1 || gc.kind === "group") {
             const leafSanps = drag.cards.filter((c) => c.kind !== "board_portal");
             const portals = drag.cards.filter(
               (
@@ -274,6 +295,7 @@ export function useCardDrop(deps: CardDropDeps) {
                 c.targetBoardId !== undefined &&
                 c.boardRevision !== undefined,
             );
+            const isSingleGroup = singleRootGroupId(drag.cards) !== null;
 
             const finish = () => {
               drop.commitCrossBoard();
@@ -294,7 +316,11 @@ export function useCardDrop(deps: CardDropDeps) {
                   boardId: p.targetBoardId,
                   boardRevision: p.boardRevision,
                   portalRevision: p.revision,
+                  portalCardId: p.cardId,
                 })),
+                ...(isSingleGroup
+                  ? { groupAnchor: { x: Math.max(0, frame.x), y: Math.max(0, frame.y) } }
+                  : {}),
               })
                 .then(finish)
                 .catch((err) => {

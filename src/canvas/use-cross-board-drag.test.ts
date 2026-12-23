@@ -189,4 +189,49 @@ describe("useCrossBoardDragSession", () => {
     // The gesture is cleared, so a second drag-end cannot re-consume it.
     expect(test.result.current.drag).toBeNull();
   });
+
+  it("expands a dragged group with its members and puts the root group first as ghostCard", () => {
+    const member = { ...note("n1", "board-a"), groupId: "g1" } as CardDto;
+    const group = {
+      id: "g1",
+      kind: "group",
+      boardId: "board-a",
+      revision: 2,
+      groupId: null,
+      title: "Sprint",
+      colorToken: "default",
+      frame: { x: 10, y: 10, width: 500, height: 300 },
+    } as unknown as CardDto;
+    // Member appears before the group in selection, yet ghostCard must be the root group.
+    const test = harness({ cards: [member, group], selection: ["n1", "g1"] });
+    at(fakeElement({ tabBoardId: "board-b" }));
+
+    act(() => test.result.current.onDragMove({ cardId: "n1", clientX: 10, clientY: 20 }));
+
+    expect(test.result.current.drag?.cardIds).toEqual(["g1", "n1"]);
+    expect(test.result.current.drag?.ghostCard?.cardId).toBe("g1");
+    expect(test.result.current.drag?.ghostCard?.label).toBe("Sprint");
+    expect(test.result.current.drag?.ghostCard?.width).toBe(500);
+  });
+
+  it("captures group members when dragging only the group frame with empty title", () => {
+    const member = { ...note("n1", "board-a"), groupId: "g1" } as CardDto;
+    const group = {
+      id: "g1",
+      kind: "group",
+      boardId: "board-a",
+      revision: 2,
+      groupId: null,
+      title: "",
+      colorToken: "default",
+      frame: { x: 10, y: 10, width: 400, height: 240 },
+    } as unknown as CardDto;
+    const test = harness({ cards: [group, member], selection: [] });
+    at(fakeElement({ dropId: "board-b" }));
+
+    act(() => test.result.current.onDragMove({ cardId: "g1", clientX: 10, clientY: 20 }));
+
+    expect(test.result.current.drag?.cardIds).toEqual(["g1", "n1"]);
+    expect(test.result.current.drag?.ghostCard?.label).toBe("Группа без названия");
+  });
 });

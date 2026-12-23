@@ -5,13 +5,15 @@
 use myspace_lib::db::{bootstrap, open_in_memory};
 use myspace_lib::domain::errors::WorkspaceError;
 use myspace_lib::domain::models::{
-    CardDto, CreateChildBoardInput, CreateConnectorInput, CreateGroupInput, CreateNoteInput,
-    DuplicateBoardInput, Frame, GroupAssignment, GroupCardDto, GroupCreatedReceipt, MoveCardItem,
-    MoveCardToBoardInput, MoveCardToUnsortedItem, MoveCardsInput, MoveCardsToUnsortedInput,
-    PlaceUnsortedCardInput, TrashItem, TrashSelectionInput, UpdateGroupInput,
+    CanvasPoint, CardDto, CreateChildBoardInput, CreateConnectorInput, CreateGroupInput,
+    CreateNoteInput, DuplicateBoardInput, Frame, GroupAssignment, GroupCardDto,
+    GroupCreatedReceipt, MoveCardItem, MoveCardToBoardInput, MoveCardToUnsortedItem,
+    MoveCardsInput, MoveCardsToUnsortedInput, MoveSelectionBoard, MoveSelectionCard,
+    MoveSelectionToBoardInput, PlaceUnsortedCardInput, SelectionLeafPlacement, TrashItem,
+    TrashSelectionInput, UpdateGroupInput,
 };
 use myspace_lib::domain::mutation::Mutation;
-use myspace_lib::domain::{board_service, duplicate_board, trash_service};
+use myspace_lib::domain::{board_service, duplicate_board, move_selection, trash_service};
 use myspace_lib::repositories::workspace_repository as repo;
 use rusqlite::Connection;
 
@@ -1065,4 +1067,437 @@ fn placing_a_card_from_unsorted_drops_its_dormant_group() {
     .unwrap();
     assert_eq!(loaded_group(&conn, "a"), None);
     assert_eq!(stored_group(&conn, "a"), None);
+}
+
+fn card_state(conn: &Connection, id: &str) -> (String, i64, f64, f64, Option<String>) {
+    conn.query_row(
+        "SELECT board_id, unsorted, x, y, group_id FROM cards WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    )
+    .unwrap()
+}
+
+fn board_revision(conn: &Connection, board_id: &str) -> i64 {
+    conn.query_row(
+        "SELECT revision FROM boards WHERE id = ?1",
+        [board_id],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+fn sel_card(conn: &Connection, id: &str) -> MoveSelectionCard {
+    MoveSelectionCard {
+        id: id.into(),
+        expected_revision: revision(conn, id),
+    }
+}
+
+fn sel_board(conn: &Connection, board_id: &str, portal_id: &str) -> MoveSelectionBoard {
+    MoveSelectionBoard {
+        board_id: board_id.into(),
+        expected_board_revision: board_revision(conn, board_id),
+        expected_portal_revision: revision(conn, portal_id),
+    }
+}
+
+fn group_at(
+    id: &str,
+    board: &str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    members: &[&str],
+) -> CreateGroupInput {
+    CreateGroupInput {
+        id: id.into(),
+        board_id: board.into(),
+        frame: Frame {
+            x,
+            y,
+            width,
+            height,
+        },
+        z_index: 0,
+        title: None,
+        color_token: None,
+        member_ids: members.iter().map(|s| s.to_string()).collect(),
+        group_id: None,
+    }
+}
+
+#[test]
+fn moving_a_group_places_the_block_on_the_target_canvas_and_undo_restores_it() {
+    let (mut conn, home) = workspace();
+    child_board(&mut conn, &home, "dest");
+    note(&mut conn, "dest", "existing", 40.0);
+    // group g at (100, 120) containing a (150, 200) and b (450, 240); c stays on Home.
+    repo::create_group(
+        &mut conn,
+        &group_at("g", &home, 100.0, 120.0, 600.0, 300.0, &["a", "b"]),
+    )
+    .unwrap();
+    let move_ab = MoveCardsInput {
+        cards: vec![
+            MoveCardItem {
+                id: "a".into(),
+                expected_revision: revision(&conn, "a"),
+                frame: Frame {
+                    x: 150.0,
+                    y: 200.0,
+                    width: 200.0,
+                    height: 80.0,
+                },
+                group: None,
+            },
+            MoveCardItem {
+                id: "b".into(),
+                expected_revision: revision(&conn, "b"),
+                frame: Frame {
+                    x: 450.0,
+                    y: 240.0,
+                    width: 200.0,
+                    height: 80.0,
+                },
+                group: None,
+            },
+        ],
+    };
+    repo::move_cards(&mut conn, &move_ab).unwrap();
+
+    let move_input = MoveSelectionToBoardInput {
+        idempotency_key: "move-g-blind".into(),
+        target_board_id: "dest".into(),
+        cards: vec![
+            sel_card(&conn, "g"),
+            sel_card(&conn, "a"),
+            sel_card(&conn, "b"),
+        ],
+        boards: vec![],
+        leaf_placement: SelectionLeafPlacement::Unsorted,
+        group_anchor: None,
+    };
+    let receipt = move_selection::move_selection_to_board(&mut conn, &move_input).unwrap();
+
+    // dest has "existing" at y=100..180, so free_position_slots places the block at (40, 204).
+    assert_eq!(
+        card_state(&conn, "g"),
+        ("dest".into(), 0, 40.0, 204.0, None)
+    );
+    assert_eq!(
+        card_state(&conn, "a"),
+        ("dest".into(), 0, 90.0, 284.0, Some("g".into()))
+    );
+    assert_eq!(
+        card_state(&conn, "b"),
+        ("dest".into(), 0, 390.0, 324.0, Some("g".into()))
+    );
+    assert_eq!(card_state(&conn, "c").0, home);
+
+    assert!(receipt.cards.iter().all(|c| !c.destination_unsorted));
+    move_selection::undo_move_selection(&mut conn, &receipt).unwrap();
+
+    assert_eq!(
+        card_state(&conn, "g"),
+        (home.clone(), 0, 100.0, 120.0, None)
+    );
+    assert_eq!(
+        card_state(&conn, "a"),
+        (home.clone(), 0, 150.0, 200.0, Some("g".into()))
+    );
+    assert_eq!(
+        card_state(&conn, "b"),
+        (home.clone(), 0, 450.0, 240.0, Some("g".into()))
+    );
+}
+
+#[test]
+fn moving_a_group_with_anchor_places_and_clamps_to_non_negative_origin() {
+    let (mut conn, home) = workspace();
+    child_board(&mut conn, &home, "dest");
+    repo::create_group(
+        &mut conn,
+        &group_at("g", &home, 200.0, 200.0, 400.0, 250.0, &["a"]),
+    )
+    .unwrap();
+    // Place member "a" slightly above/left of the group frame (after a resize).
+    let move_a = MoveCardsInput {
+        cards: vec![MoveCardItem {
+            id: "a".into(),
+            expected_revision: revision(&conn, "a"),
+            frame: Frame {
+                x: 160.0,
+                y: 170.0,
+                width: 200.0,
+                height: 80.0,
+            },
+            group: None,
+        }],
+    };
+    repo::move_cards(&mut conn, &move_a).unwrap();
+
+    // Anchor at (10, 5): raw dx=-190, dy=-195 would move member "a" to (-30, -25);
+    // clamping by bbox keeps the member at (0, 0) and shifts the frame accordingly.
+    let move_input = MoveSelectionToBoardInput {
+        idempotency_key: "move-g-anchor".into(),
+        target_board_id: "dest".into(),
+        cards: vec![sel_card(&conn, "g"), sel_card(&conn, "a")],
+        boards: vec![],
+        leaf_placement: SelectionLeafPlacement::Unsorted,
+        group_anchor: Some(CanvasPoint { x: 10.0, y: 5.0 }),
+    };
+    let receipt = move_selection::move_selection_to_board(&mut conn, &move_input).unwrap();
+
+    assert_eq!(
+        card_state(&conn, "a"),
+        ("dest".into(), 0, 0.0, 0.0, Some("g".into()))
+    );
+    assert_eq!(card_state(&conn, "g"), ("dest".into(), 0, 40.0, 30.0, None));
+    assert_eq!(receipt.cards[0].destination_frame.unwrap().x, 40.0);
+
+    // Non-finite anchor is rejected before mutating anything.
+    let bad_input = MoveSelectionToBoardInput {
+        idempotency_key: "move-g-bad-anchor".into(),
+        target_board_id: "dest".into(),
+        cards: vec![sel_card(&conn, "g")],
+        boards: vec![],
+        leaf_placement: SelectionLeafPlacement::Unsorted,
+        group_anchor: Some(CanvasPoint {
+            x: f64::NAN,
+            y: 0.0,
+        }),
+    };
+    let bad = move_selection::move_selection_to_board(&mut conn, &bad_input);
+    assert!(matches!(bad, Err(WorkspaceError::ConstraintViolation(_))));
+}
+
+#[test]
+fn moving_a_nested_group_alone_detaches_it_and_undo_reattaches() {
+    let (mut conn, home) = workspace();
+    child_board(&mut conn, &home, "dest");
+    repo::create_group(
+        &mut conn,
+        &group_at("outer", &home, 40.0, 40.0, 900.0, 600.0, &[]),
+    )
+    .unwrap();
+    let mut inner = group_at("inner", &home, 100.0, 100.0, 400.0, 300.0, &["a"]);
+    inner.group_id = Some("outer".into());
+    repo::create_group(&mut conn, &inner).unwrap();
+
+    let move_input = MoveSelectionToBoardInput {
+        idempotency_key: "move-inner".into(),
+        target_board_id: "dest".into(),
+        cards: vec![sel_card(&conn, "inner"), sel_card(&conn, "a")],
+        boards: vec![],
+        leaf_placement: SelectionLeafPlacement::Unsorted,
+        group_anchor: None,
+    };
+    let receipt = move_selection::move_selection_to_board(&mut conn, &move_input).unwrap();
+
+    assert_eq!(
+        stored_group(&conn, "inner"),
+        None,
+        "detached from outer that stayed"
+    );
+    assert_eq!(stored_group(&conn, "a").as_deref(), Some("inner"));
+    assert_eq!(stored_group(&conn, "outer"), None);
+
+    move_selection::undo_move_selection(&mut conn, &receipt).unwrap();
+    assert_eq!(stored_group(&conn, "inner").as_deref(), Some("outer"));
+    assert_eq!(stored_group(&conn, "a").as_deref(), Some("inner"));
+}
+
+#[test]
+fn moving_an_outer_group_with_nested_group_preserves_the_hierarchy() {
+    let (mut conn, home) = workspace();
+    child_board(&mut conn, &home, "dest");
+    repo::create_group(
+        &mut conn,
+        &group_at("outer", &home, 40.0, 40.0, 900.0, 600.0, &[]),
+    )
+    .unwrap();
+    let mut inner = group_at("inner", &home, 100.0, 100.0, 400.0, 300.0, &["a"]);
+    inner.group_id = Some("outer".into());
+    repo::create_group(&mut conn, &inner).unwrap();
+
+    let move_input = MoveSelectionToBoardInput {
+        idempotency_key: "move-outer".into(),
+        target_board_id: "dest".into(),
+        cards: vec![
+            sel_card(&conn, "outer"),
+            sel_card(&conn, "inner"),
+            sel_card(&conn, "a"),
+        ],
+        boards: vec![],
+        leaf_placement: SelectionLeafPlacement::Unsorted,
+        group_anchor: None,
+    };
+    let receipt = move_selection::move_selection_to_board(&mut conn, &move_input).unwrap();
+
+    assert_eq!(card_state(&conn, "outer").4, None);
+    assert_eq!(card_state(&conn, "inner").4.as_deref(), Some("outer"));
+    assert_eq!(card_state(&conn, "a").4.as_deref(), Some("inner"));
+    assert_eq!(card_state(&conn, "inner").0, "dest");
+    assert_eq!(card_state(&conn, "a").1, 0);
+
+    move_selection::undo_move_selection(&mut conn, &receipt).unwrap();
+    assert_eq!(card_state(&conn, "outer").0, home);
+    assert_eq!(card_state(&conn, "inner").4.as_deref(), Some("outer"));
+}
+
+#[test]
+fn moving_a_group_containing_a_portal_moves_the_board_and_guards_cycles() {
+    let (mut conn, home) = workspace();
+    child_board(&mut conn, &home, "dest");
+    child_board(&mut conn, &home, "sub");
+    child_board(&mut conn, "sub", "grandchild");
+    repo::create_group(
+        &mut conn,
+        &group_at(
+            "g",
+            &home,
+            100.0,
+            100.0,
+            3200.0,
+            500.0,
+            &["a", "portal-sub"],
+        ),
+    )
+    .unwrap();
+
+    // Dropping the group into "sub" or "grandchild" must fail atomically.
+    for bad_target in ["sub", "grandchild"] {
+        let bad_input = MoveSelectionToBoardInput {
+            idempotency_key: format!("bad-{bad_target}"),
+            target_board_id: bad_target.into(),
+            cards: vec![sel_card(&conn, "g"), sel_card(&conn, "a")],
+            boards: vec![sel_board(&conn, "sub", "portal-sub")],
+            leaf_placement: SelectionLeafPlacement::Unsorted,
+            group_anchor: None,
+        };
+        let err = move_selection::move_selection_to_board(&mut conn, &bad_input);
+        assert!(
+            matches!(err, Err(WorkspaceError::ConstraintViolation(_))),
+            "{bad_target}: {err:?}"
+        );
+        assert_eq!(card_state(&conn, "g").0, home);
+        assert_eq!(card_state(&conn, "portal-sub").0, home);
+    }
+
+    let move_input = MoveSelectionToBoardInput {
+        idempotency_key: "move-g-with-portal".into(),
+        target_board_id: "dest".into(),
+        cards: vec![sel_card(&conn, "g"), sel_card(&conn, "a")],
+        boards: vec![sel_board(&conn, "sub", "portal-sub")],
+        leaf_placement: SelectionLeafPlacement::Unsorted,
+        group_anchor: None,
+    };
+    let receipt = move_selection::move_selection_to_board(&mut conn, &move_input).unwrap();
+
+    let parent: String = conn
+        .query_row(
+            "SELECT parent_board_id FROM boards WHERE id = 'sub'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(parent, "dest");
+    assert_eq!(card_state(&conn, "portal-sub").0, "dest");
+    assert_eq!(card_state(&conn, "portal-sub").4.as_deref(), Some("g"));
+    assert_eq!(card_state(&conn, "portal-sub").1, 0);
+
+    move_selection::undo_move_selection(&mut conn, &receipt).unwrap();
+    let parent_back: String = conn
+        .query_row(
+            "SELECT parent_board_id FROM boards WHERE id = 'sub'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(parent_back, home);
+    assert_eq!(card_state(&conn, "portal-sub").4.as_deref(), Some("g"));
+}
+
+#[test]
+fn moving_a_group_relocates_internal_connectors_and_soft_deletes_external_ones() {
+    let (mut conn, home) = workspace();
+    child_board(&mut conn, &home, "dest");
+    repo::create_group(
+        &mut conn,
+        &group_at("g", &home, 40.0, 40.0, 700.0, 300.0, &["a", "b"]),
+    )
+    .unwrap();
+    repo::create_connector(
+        &mut conn,
+        &CreateConnectorInput {
+            id: "k-internal".into(),
+            board_id: home.clone(),
+            from_card_id: "a".into(),
+            to_card_id: "b".into(),
+            color_token: None,
+            arrow_ends: None,
+        },
+    )
+    .unwrap();
+    repo::create_connector(
+        &mut conn,
+        &CreateConnectorInput {
+            id: "k-external".into(),
+            board_id: home.clone(),
+            from_card_id: "b".into(),
+            to_card_id: "c".into(),
+            color_token: None,
+            arrow_ends: None,
+        },
+    )
+    .unwrap();
+
+    let move_input = MoveSelectionToBoardInput {
+        idempotency_key: "move-g-conn".into(),
+        target_board_id: "dest".into(),
+        cards: vec![
+            sel_card(&conn, "g"),
+            sel_card(&conn, "a"),
+            sel_card(&conn, "b"),
+        ],
+        boards: vec![],
+        leaf_placement: SelectionLeafPlacement::Unsorted,
+        group_anchor: None,
+    };
+    let receipt = move_selection::move_selection_to_board(&mut conn, &move_input).unwrap();
+
+    let internal: (String, Option<i64>, i64) = conn
+        .query_row(
+            "SELECT board_id, deleted_at, revision FROM connectors WHERE id = 'k-internal'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        internal,
+        ("dest".into(), None, 1),
+        "moved without bumping connector revision"
+    );
+    let external_deleted: Option<i64> = conn
+        .query_row(
+            "SELECT deleted_at FROM connectors WHERE id = 'k-external'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(external_deleted.is_some());
+    assert_eq!(receipt.connectors.len(), 1);
+    assert_eq!(receipt.connectors[0].id, "k-internal");
+
+    move_selection::undo_move_selection(&mut conn, &receipt).unwrap();
+    let internal_back: (String, Option<i64>, i64) = conn
+        .query_row(
+            "SELECT board_id, deleted_at, revision FROM connectors WHERE id = 'k-internal'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(internal_back, (home, None, 1));
 }

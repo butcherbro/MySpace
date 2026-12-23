@@ -88,7 +88,7 @@ export type CurrentBoardAction =
   /** Карточка стала членом новой группы (ответ `createGroup`). */
   | { type: "cardGrouped"; id: string; revision: number; groupId: string }
   /** A portal's board was reparented and the portal stayed on the open board. */
-  | { type: "portalMoved"; id: string; revision: number; boardRevision: number; frame: CardDto["frame"] }
+  | { type: "portalMoved"; id: string; revision: number; boardRevision: number; frame: CardDto["frame"]; groupId?: string | null }
   | { type: "noteColorChanged"; id: string; colorToken: string }
   | { type: "cardsRemoved"; ids: string[] }
   | { type: "connectorCreated"; connector: ConnectorDto }
@@ -469,6 +469,7 @@ export function reducer(
                 ...c,
                 revision: action.revision,
                 frame: action.frame,
+                groupId: action.groupId === undefined ? c.groupId : action.groupId,
                 target: { ...c.target, boardRevision: action.boardRevision },
               }
             : c,

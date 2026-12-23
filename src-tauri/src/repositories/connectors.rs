@@ -21,12 +21,14 @@
 //! - копия доски получает копии коннекторов с переназначенными концами
 //!   ([`copy_board_connectors`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::errors::WorkspaceError;
-use crate::domain::models::{ConnectorDto, CreateConnectorInput, UpdateConnectorInput};
+use crate::domain::models::{
+    ConnectorDto, CreateConnectorInput, MovedConnectorReceipt, UpdateConnectorInput,
+};
 
 use super::super::db;
 use super::immediate_tx;
@@ -333,6 +335,56 @@ pub fn delete_connectors_touching(
         stmt.execute(params![card_id, now])?;
     }
     Ok(())
+}
+
+/// Переносит на `target_board_id` живые коннекторы, у которых оба конца
+/// попали на холст целевой доски (`canvas_placed_ids`), не меняя их ревизию,
+/// чтобы не ломать стек undo собственных правок стрелки. Возвращает перенесённые
+/// стрелки с их прежней доской (для undo).
+pub fn relocate_connectors_between(
+    conn: &Connection,
+    canvas_placed_ids: &HashSet<&str>,
+    target_board_id: &str,
+    now: i64,
+) -> Result<Vec<MovedConnectorReceipt>, WorkspaceError> {
+    if canvas_placed_ids.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let mut rows: Vec<(String, String, String, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, board_id, from_card_id, to_card_id
+         FROM connectors
+         WHERE deleted_at IS NULL AND (from_card_id = ?1 OR to_card_id = ?1)",
+    )?;
+    for card_id in canvas_placed_ids {
+        let iter = stmt.query_map([*card_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        for row in iter {
+            let (id, board_id, from_card_id, to_card_id): (String, String, String, String) = row?;
+            if seen.insert(id.clone()) {
+                rows.push((id, board_id, from_card_id, to_card_id));
+            }
+        }
+    }
+    let mut relocated = Vec::new();
+    let mut update = conn.prepare_cached(
+        "UPDATE connectors SET board_id = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL",
+    )?;
+    for (id, board_id, from_card_id, to_card_id) in rows {
+        if board_id != target_board_id
+            && canvas_placed_ids.contains(from_card_id.as_str())
+            && canvas_placed_ids.contains(to_card_id.as_str())
+        {
+            update.execute(params![target_board_id, now, id])?;
+            relocated.push(MovedConnectorReceipt {
+                id,
+                previous_board_id: board_id,
+            });
+        }
+    }
+    Ok(relocated)
 }
 
 /// Копирует живые коннекторы `source_board_id` на `new_board_id`, переводя

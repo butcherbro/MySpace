@@ -757,34 +757,90 @@ describe("CanvasAdapter", () => {
       expect(nodes.find((n) => n.id === "out")?.zIndex).toBe(0);
     });
 
-    it("moves the cards inside with the frame and persists them in one move, outside cards untouched", () => {
+    it("moves the cards inside with the frame when dragging over canvas, even if the frame overlaps a portal", () => {
       const onCardsMoved = vi.fn();
       const onCardDragMove = vi.fn();
       const onCardsDroppedOnPortal = vi.fn();
       const props = renderGroupCanvas({ onCardsMoved, onCardDragMove, onCardsDroppedOnPortal });
 
       act(() => props().onNodeDragStart?.(new MouseEvent("pointerdown"), { id: "g", position: { x: 0, y: 0 } }));
+      // Курсор (150, 150) вне портала (600..700 × 400..500), но сама сдвинутая
+      // рамка (300..700 × 220..520) полностью накрывает портал: обычный сдвиг.
       act(() =>
-        props().onNodeDrag?.({ clientX: 650, clientY: 450 } as unknown as MouseEvent, { id: "g", position: { x: 120, y: 80 } }),
+        props().onNodeDrag?.({ clientX: 150, clientY: 150 } as unknown as MouseEvent, { id: "g", position: { x: 300, y: 220 } }),
       );
 
       // Во время жеста члены уже стоят со смещением рамки.
       const live = reactFlowNodes[reactFlowNodes.length - 1];
-      expect(live.find((n) => n.id === "in")?.position).toEqual({ x: 140, y: 120 });
+      expect(live.find((n) => n.id === "in")?.position).toEqual({ x: 320, y: 260 });
       expect(live.find((n) => n.id === "out")?.position).toEqual({ x: 500, y: 0 });
 
-      // Отпущено над порталом: жест с группой — только перемещение по доске.
+      act(() =>
+        props().onNodeDragStop?.({ clientX: 150, clientY: 150 } as unknown as MouseEvent, { id: "g", position: { x: 300, y: 220 } }),
+      );
+
+      expect(onCardsDroppedOnPortal).not.toHaveBeenCalled();
+      expect(onCardDragMove).toHaveBeenCalled();
+      expect(onCardsMoved).toHaveBeenCalledTimes(1);
+      const moved = onCardsMoved.mock.calls[0][0] as { cards: Array<{ id: string; frame: CanvasCard["frame"] }> };
+      expect(moved.cards.map((c) => c.id)).toEqual(["g", "in", "in2"]);
+      expect(moved.cards.find((c) => c.id === "in")?.frame).toEqual({ x: 320, y: 260, width: 100, height: 60 });
+      expect(moved.cards.find((c) => c.id === "in2")?.frame).toEqual({ x: 500, y: 320, width: 100, height: 60 });
+    });
+
+    it("highlights and drops the group with all members when the cursor lands on a portal", () => {
+      const onCardsMoved = vi.fn();
+      const onPortalHighlight = vi.fn();
+      const onCardsDroppedOnPortal = vi.fn();
+      const props = renderGroupCanvas({ onCardsMoved, onPortalHighlight, onCardsDroppedOnPortal });
+
+      act(() => props().onNodeDragStart?.(new MouseEvent("pointerdown"), { id: "g", position: { x: 0, y: 0 } }));
+      act(() =>
+        props().onNodeDrag?.({ clientX: 650, clientY: 450 } as unknown as MouseEvent, { id: "g", position: { x: 120, y: 80 } }),
+      );
+      expect(onPortalHighlight).toHaveBeenCalledWith("p");
+
       act(() =>
         props().onNodeDragStop?.({ clientX: 650, clientY: 450 } as unknown as MouseEvent, { id: "g", position: { x: 120, y: 80 } }),
       );
 
+      expect(onCardsMoved).not.toHaveBeenCalled();
+      expect(onCardsDroppedOnPortal).toHaveBeenCalledWith(["g", "in", "in2"], "board-p");
+      // Визуально узлы возвращены на старт до ответа бэкенда (чтобы отказ не оставлял их смещёнными).
+      const restored = reactFlowNodes[reactFlowNodes.length - 1];
+      expect(restored.find((n) => n.id === "g")?.position).toEqual({ x: 0, y: 0 });
+      expect(restored.find((n) => n.id === "in")?.position).toEqual({ x: 20, y: 40 });
+    });
+
+    it("never targets a portal that is itself a member of the dragged group", () => {
+      const memberPortal: CanvasCard = { ...portal, id: "p-member", groupId: "g" };
+      const onCardsDroppedOnPortal = vi.fn();
+      const onPortalHighlight = vi.fn();
+      const onCardsMoved = vi.fn();
+      reactFlowProps.length = 0;
+      reactFlowNodes.length = 0;
+      render(
+        <CanvasAdapter
+          cards={[group, inside, memberPortal]}
+          viewport={{ x: 0, y: 0, zoom: 1 }}
+          viewportResetToken={1}
+          events={{ onCardsDroppedOnPortal, onPortalHighlight, onCardsMoved }}
+          renderCard={(card) => <span>{card.id}</span>}
+        />,
+      );
+      const props = () => reactFlowProps[reactFlowProps.length - 1] as DragProps;
+
+      act(() => props().onNodeDragStart?.(new MouseEvent("pointerdown"), { id: "g", position: { x: 0, y: 0 } }));
+      act(() =>
+        props().onNodeDrag?.({ clientX: 650, clientY: 450 } as unknown as MouseEvent, { id: "g", position: { x: 10, y: 10 } }),
+      );
+      act(() =>
+        props().onNodeDragStop?.({ clientX: 650, clientY: 450 } as unknown as MouseEvent, { id: "g", position: { x: 10, y: 10 } }),
+      );
+
+      expect(onPortalHighlight).not.toHaveBeenCalled();
       expect(onCardsDroppedOnPortal).not.toHaveBeenCalled();
-      expect(onCardDragMove).not.toHaveBeenCalled();
       expect(onCardsMoved).toHaveBeenCalledTimes(1);
-      const moved = onCardsMoved.mock.calls[0][0] as { cards: Array<{ id: string; frame: CanvasCard["frame"] }> };
-      expect(moved.cards.map((c) => c.id)).toEqual(["g", "in", "in2"]);
-      expect(moved.cards.find((c) => c.id === "in")?.frame).toEqual({ x: 140, y: 120, width: 100, height: 60 });
-      expect(moved.cards.find((c) => c.id === "in2")?.frame).toEqual({ x: 320, y: 180, width: 100, height: 60 });
     });
 
     it("does not list a member twice when it is also selected", () => {

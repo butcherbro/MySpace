@@ -601,6 +601,23 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
     }
   }
 
+  /** Как `connectors::delete_connectors_touching`: удаляет только стрелки, чей конец больше не на холсте доски стрелки. */
+  private softDeleteInvalidConnectorsTouching(cardIds: Set<string>): void {
+    const now = Date.now();
+    for (const c of this.connectors.values()) {
+      if (c.deletedAt !== null && c.trashBatchId === null) continue;
+      const touches = [c.fromCardId, c.toCardId].filter((id) => cardIds.has(id));
+      const invalid = touches.some((id) => {
+        const card = this.snapshot.cards.find((item) => item.id === id);
+        return !card || card.boardId !== c.boardId || Boolean((card as { unsorted?: boolean }).unsorted);
+      });
+      if (invalid) {
+        c.deletedAt ??= now;
+        c.trashBatchId = null;
+      }
+    }
+  }
+
   createNote(input: CreateNoteInput): Promise<CardReceipt> {
     if (fixtureParam() === "stale-card-copy-fails") {
       return Promise.reject(new Error("mock: the note could not be created"));
@@ -1871,6 +1888,9 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       if (!this.boards.has(input.targetBoardId)) {
         throw new Error(`board not found: ${input.targetBoardId}`);
       }
+      if (input.groupAnchor && (!Number.isFinite(input.groupAnchor.x) || !Number.isFinite(input.groupAnchor.y))) {
+        throw constraintViolation("group anchor position must be finite");
+      }
 
       const cards = input.cards.map((item) => {
         const card = this.snapshot.cards.find((c) => c.id === item.id);
@@ -1905,27 +1925,168 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
         return { board, portal };
       });
 
-      const receiptCards = cards.map((card) => ({
-        id: card.id,
-        previousBoardId: card.boardId,
-        previousUnsorted: Boolean((card as { unsorted?: boolean }).unsorted),
-        previousFrame: { ...card.frame },
-        beforeRevision: card.revision,
-        afterRevision: card.revision + 1,
-      }));
+      const isUnsorted = (c: CardDto) => Boolean((c as { unsorted?: boolean }).unsorted);
+      const effectiveOf = (c: CardDto) => (isUnsorted(c) ? null : this.effectiveGroupId(c));
+      const movedGroupIds = new Set(
+        cards.filter((c) => c.kind === "group" && !isUnsorted(c)).map((c) => c.id),
+      );
+      const parentInMove = new Map<string, string>();
+      for (const c of cards) {
+        if (c.kind !== "group" || isUnsorted(c)) continue;
+        const parent = effectiveOf(c);
+        if (parent !== null && movedGroupIds.has(parent)) parentInMove.set(c.id, parent);
+      }
+      const rootMovingGroup = (start: string): string => {
+        let current = start;
+        const visited: string[] = [];
+        while (parentInMove.has(current)) {
+          const pos = visited.indexOf(current);
+          if (pos !== -1) return visited.slice(pos).sort()[0];
+          visited.push(current);
+          current = parentInMove.get(current)!;
+        }
+        return current;
+      };
+
+      const rootGroupOrder: string[] = [];
+      const rootGroupSeen = new Set<string>();
+      const cardRoot = cards.map((card) => {
+        if (card.kind === "group" && !isUnsorted(card)) {
+          const root = rootMovingGroup(card.id);
+          if (!rootGroupSeen.has(root)) {
+            rootGroupSeen.add(root);
+            rootGroupOrder.push(root);
+          }
+          return root;
+        }
+        const eff = effectiveOf(card);
+        return eff !== null && movedGroupIds.has(eff) ? rootMovingGroup(eff) : null;
+      });
+      const boardRoot = boards.map(({ portal }) => {
+        const eff = effectiveOf(portal);
+        return eff !== null && movedGroupIds.has(eff) ? rootMovingGroup(eff) : null;
+      });
+
+      type BBox = { minX: number; minY: number; maxX: number; maxY: number };
+      const bboxes = new Map<string, BBox>();
+      const includeFrame = (root: string, frame: { x: number; y: number; width: number; height: number }) => {
+        const existing = bboxes.get(root);
+        if (!existing) {
+          bboxes.set(root, {
+            minX: frame.x,
+            minY: frame.y,
+            maxX: frame.x + frame.width,
+            maxY: frame.y + frame.height,
+          });
+          return;
+        }
+        existing.minX = Math.min(existing.minX, frame.x);
+        existing.minY = Math.min(existing.minY, frame.y);
+        existing.maxX = Math.max(existing.maxX, frame.x + frame.width);
+        existing.maxY = Math.max(existing.maxY, frame.y + frame.height);
+      };
+      cards.forEach((card, i) => {
+        if (cardRoot[i]) includeFrame(cardRoot[i]!, card.frame);
+      });
+      boards.forEach(({ portal }, i) => {
+        if (boardRoot[i]) includeFrame(boardRoot[i]!, portal.frame);
+      });
+
+      const looseBoardIndices = boardRoot.flatMap((root, i) => (root === null ? [i] : []));
+      const blockDeltas = new Map<string, { dx: number; dy: number }>();
+      const looseBoardSlots = new Map<number, { x: number; y: number }>();
 
       const targetCards = this.snapshot.cards.filter((c) => c.boardId === input.targetBoardId);
       const bottom = targetCards.reduce((max, c) => Math.max(max, c.frame.y + c.frame.height), 0);
-      let cursor = bottom <= 0 ? 40 : bottom + 24;
-      const receiptBoards = boards.map(({ board, portal }) => {
-        const frame = { x: 40, y: cursor, width: portal.frame.width, height: portal.frame.height };
-        cursor += portal.frame.height + 24;
+
+      if (rootGroupOrder.length === 1 && input.groupAnchor) {
+        const root = rootGroupOrder[0];
+        const bbox = bboxes.get(root)!;
+        const rootFrame = cards.find((c) => c.id === root)!.frame;
+        const dx = Math.max(Math.max(0, input.groupAnchor.x) - rootFrame.x, -bbox.minX);
+        const dy = Math.max(Math.max(0, input.groupAnchor.y) - rootFrame.y, -bbox.minY);
+        blockDeltas.set(root, { dx, dy });
+        const baseBottom = Math.max(bottom, bbox.maxY + dy);
+        let cursor = baseBottom <= 0 ? 40 : baseBottom + 24;
+        for (const idx of looseBoardIndices) {
+          looseBoardSlots.set(idx, { x: 40, y: cursor });
+          cursor += Math.max(1, boards[idx].portal.frame.height) + 24;
+        }
+      } else {
+        let cursor = bottom <= 0 ? 40 : bottom + 24;
+        for (const root of rootGroupOrder) {
+          const bbox = bboxes.get(root)!;
+          blockDeltas.set(root, { dx: 40 - bbox.minX, dy: cursor - bbox.minY });
+          cursor += Math.max(1, bbox.maxY - bbox.minY) + 24;
+        }
+        for (const idx of looseBoardIndices) {
+          looseBoardSlots.set(idx, { x: 40, y: cursor });
+          cursor += Math.max(1, boards[idx].portal.frame.height) + 24;
+        }
+      }
+
+      const canvasPlacedIds = new Set<string>();
+      const receiptCards = cards.map((card, i) => {
+        const root = cardRoot[i];
+        if (root !== null) {
+          const { dx, dy } = blockDeltas.get(root)!;
+          const destFrame = { ...card.frame, x: card.frame.x + dx, y: card.frame.y + dy };
+          const eff = effectiveOf(card);
+          const destGroupId = eff !== null && movedGroupIds.has(eff) ? eff : null;
+          canvasPlacedIds.add(card.id);
+          return {
+            id: card.id,
+            previousBoardId: card.boardId,
+            previousUnsorted: isUnsorted(card),
+            previousFrame: { ...card.frame },
+            previousGroupId: card.groupId,
+            destinationUnsorted: false,
+            destinationFrame: destFrame,
+            destinationGroupId: destGroupId,
+            beforeRevision: card.revision,
+            afterRevision: card.revision + 1,
+          };
+        }
+        return {
+          id: card.id,
+          previousBoardId: card.boardId,
+          previousUnsorted: isUnsorted(card),
+          previousFrame: { ...card.frame },
+          previousGroupId: card.groupId,
+          destinationUnsorted: true,
+          destinationFrame: null,
+          destinationGroupId: card.groupId,
+          beforeRevision: card.revision,
+          afterRevision: card.revision + 1,
+        };
+      });
+
+      const receiptBoards = boards.map(({ board, portal }, i) => {
+        const root = boardRoot[i];
+        let destX: number;
+        let destY: number;
+        let destGroupId: string | null;
+        if (root !== null) {
+          const { dx, dy } = blockDeltas.get(root)!;
+          destX = portal.frame.x + dx;
+          destY = portal.frame.y + dy;
+          const eff = effectiveOf(portal);
+          destGroupId = eff !== null && movedGroupIds.has(eff) ? eff : null;
+        } else {
+          const slot = looseBoardSlots.get(i)!;
+          destX = slot.x;
+          destY = slot.y;
+          destGroupId = null;
+        }
+        canvasPlacedIds.add(portal.id);
         return {
           boardId: board.id,
           portalCardId: portal.id,
           previousParentBoardId: board.parentBoardId ?? "",
           previousPortalFrame: { ...portal.frame },
-          destinationPortalFrame: frame,
+          destinationPortalFrame: { x: destX, y: destY, width: portal.frame.width, height: portal.frame.height },
+          previousPortalGroupId: portal.groupId,
+          destinationPortalGroupId: destGroupId,
           beforeBoardRevision: board.revision,
           afterBoardRevision: board.revision + 1,
           beforePortalRevision: portal.revision,
@@ -1933,28 +2094,53 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
         };
       });
 
-      this.softDeleteConnectorsTouching(
-        new Set([...cards.map((card) => card.id), ...boards.map(({ portal }) => portal.id)]),
-      );
       cards.forEach((card, index) => {
-        card.revision = receiptCards[index].afterRevision;
+        const receipt = receiptCards[index];
+        card.revision = receipt.afterRevision;
         card.boardId = input.targetBoardId;
-        (card as { unsorted?: boolean }).unsorted = true;
+        if (!receipt.destinationUnsorted && receipt.destinationFrame) {
+          (card as { unsorted?: boolean }).unsorted = false;
+          card.frame = { ...receipt.destinationFrame };
+          card.groupId = receipt.destinationGroupId ?? null;
+        } else {
+          (card as { unsorted?: boolean }).unsorted = true;
+        }
       });
       boards.forEach(({ board, portal }, index) => {
         const receipt = receiptBoards[index];
         board.parentBoardId = input.targetBoardId;
         board.revision = receipt.afterBoardRevision;
         portal.boardId = input.targetBoardId;
+        (portal as { unsorted?: boolean }).unsorted = false;
         portal.frame = { ...receipt.destinationPortalFrame };
+        portal.groupId = receipt.destinationPortalGroupId ?? null;
         portal.revision = receipt.afterPortalRevision;
       });
+
+      const receiptConnectors: Array<{ id: string; previousBoardId: string }> = [];
+      const now = Date.now();
+      for (const c of this.connectors.values()) {
+        if (
+          c.deletedAt === null &&
+          c.boardId !== input.targetBoardId &&
+          canvasPlacedIds.has(c.fromCardId) &&
+          canvasPlacedIds.has(c.toCardId)
+        ) {
+          receiptConnectors.push({ id: c.id, previousBoardId: c.boardId });
+          c.boardId = input.targetBoardId;
+          c.updatedAt = now;
+        }
+      }
+      this.softDeleteInvalidConnectorsTouching(
+        new Set([...cards.map((card) => card.id), ...boards.map(({ portal }) => portal.id)]),
+      );
 
       return Promise.resolve({
         operationId: `mock-move-${Date.now()}`,
         targetBoardId: input.targetBoardId,
         cards: receiptCards,
         boards: receiptBoards,
+        connectors: receiptConnectors,
       });
     } catch (error) {
       return Promise.reject(error);
@@ -1990,6 +2176,7 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
         card.boardId = entry.previousBoardId;
         (card as { unsorted?: boolean }).unsorted = entry.previousUnsorted;
         card.frame = { ...entry.previousFrame };
+        if ("previousGroupId" in entry) card.groupId = entry.previousGroupId ?? null;
         card.revision = entry.afterRevision + 1;
       }
       for (const entry of receipt.boards) {
@@ -1999,8 +2186,20 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
         board.revision = entry.afterBoardRevision + 1;
         portal.boardId = entry.previousParentBoardId;
         portal.frame = { ...entry.previousPortalFrame };
+        if ("previousPortalGroupId" in entry) portal.groupId = entry.previousPortalGroupId ?? null;
         portal.revision = entry.afterPortalRevision + 1;
       }
+      const now = Date.now();
+      for (const entry of receipt.connectors ?? []) {
+        const connector = this.connectors.get(entry.id);
+        if (connector && connector.deletedAt === null) {
+          connector.boardId = entry.previousBoardId;
+          connector.updatedAt = now;
+        }
+      }
+      this.softDeleteInvalidConnectorsTouching(
+        new Set([...receipt.cards.map((c) => c.id), ...receipt.boards.map((b) => b.portalCardId)]),
+      );
       return Promise.resolve();
     } catch (error) {
       return Promise.reject(error);

@@ -725,6 +725,22 @@ pub enum SelectionLeafPlacement {
     Unsorted,
 }
 
+/// A 2D point on a board canvas (board-space coordinates).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 /// Input for the one atomic mixed-selection move (ADR-0007). Either every listed
 /// card and board moves, or nothing does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -737,9 +753,15 @@ pub struct MoveSelectionToBoardInput {
     pub cards: Vec<MoveSelectionCard>,
     pub boards: Vec<MoveSelectionBoard>,
     pub leaf_placement: SelectionLeafPlacement,
+    /// Optional target top-left position for a single root group block (e.g.
+    /// dropped onto the canvas via a board tab). Ignored when there is not
+    /// exactly one root group block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_anchor: Option<CanvasPoint>,
 }
 
-/// One moved leaf, carrying everything the atomic undo needs to put it back.
+/// One moved leaf or group-block card, carrying everything the atomic undo needs
+/// to put it back.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MovedCardReceipt {
@@ -747,6 +769,14 @@ pub struct MovedCardReceipt {
     pub previous_board_id: String,
     pub previous_unsorted: bool,
     pub previous_frame: Frame,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_group_id: Option<String>,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub destination_unsorted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_frame: Option<Frame>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_group_id: Option<String>,
     pub before_revision: i64,
     pub after_revision: i64,
 }
@@ -760,10 +790,22 @@ pub struct MovedBoardReceipt {
     pub previous_parent_board_id: String,
     pub previous_portal_frame: Frame,
     pub destination_portal_frame: Frame,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_portal_group_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_portal_group_id: Option<String>,
     pub before_board_revision: i64,
     pub after_board_revision: i64,
     pub before_portal_revision: i64,
     pub after_portal_revision: i64,
+}
+
+/// One live connector moved alongside a group block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedConnectorReceipt {
+    pub id: String,
+    pub previous_board_id: String,
 }
 
 /// The receipt of one mixed-selection move. It is also the undo's input, so the
@@ -775,6 +817,8 @@ pub struct MoveSelectionToBoardReceipt {
     pub target_board_id: String,
     pub cards: Vec<MovedCardReceipt>,
     pub boards: Vec<MovedBoardReceipt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connectors: Vec<MovedConnectorReceipt>,
 }
 
 /// Input for duplicating a Board Portal's whole subtree (todo.md №16): a new

@@ -27,6 +27,8 @@ export interface CrossBoardCardSnapshot {
   targetBoardId?: string;
   /** For board portals: that board's current revision (for reparenting). */
   boardRevision?: number;
+  /** Stored effective group id on the source board (for cross-board group drops). */
+  groupId?: string | null;
 }
 
 export interface CrossBoardDragState {

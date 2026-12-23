@@ -16,6 +16,7 @@ interface PortalRef {
   boardId: string;
   boardRevision: number;
   portalRevision: number;
+  portalCardId?: string;
 }
 
 /**
@@ -43,25 +44,53 @@ export async function moveSelectionOntoBoard(params: {
   targetBoardId: string;
   leafCards: LeafRef[];
   portals: PortalRef[];
+  groupAnchor?: { x: number; y: number };
   maxAttempts?: number;
 }): Promise<MoveSelectionToBoardReceipt> {
-  const { gateway, dispatcher, idGenerator, targetBoardId, leafCards, portals } = params;
+  const { gateway, dispatcher, idGenerator, targetBoardId, leafCards, portals, groupAnchor } = params;
   const maxAttempts = params.maxAttempts ?? 2;
 
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const cards = await Promise.all(
-      leafCards.map((c) =>
-        gateway
-          .readCard(c.id)
-          .then((fresh) => ({
-            id: c.id,
-            expectedRevision:
-              fresh && "revision" in fresh ? (fresh as { revision: number }).revision : c.revision,
-          }))
-          .catch(() => ({ id: c.id, expectedRevision: c.revision })),
+    const [cards, boards] = await Promise.all([
+      Promise.all(
+        leafCards.map((c) =>
+          gateway
+            .readCard(c.id)
+            .then((fresh) => ({
+              id: c.id,
+              expectedRevision:
+                fresh && "revision" in fresh ? (fresh as { revision: number }).revision : c.revision,
+            }))
+            .catch(() => ({ id: c.id, expectedRevision: c.revision })),
+        ),
       ),
-    );
+      Promise.all(
+        portals.map((p) => {
+          if (!p.portalCardId) {
+            return Promise.resolve({
+              boardId: p.boardId,
+              expectedBoardRevision: p.boardRevision,
+              expectedPortalRevision: p.portalRevision,
+            });
+          }
+          return gateway
+            .readCard(p.portalCardId)
+            .then((fresh) => ({
+              boardId: p.boardId,
+              expectedBoardRevision:
+                fresh?.kind === "board_portal" ? fresh.target.boardRevision : p.boardRevision,
+              expectedPortalRevision:
+                fresh && "revision" in fresh ? (fresh as { revision: number }).revision : p.portalRevision,
+            }))
+            .catch(() => ({
+              boardId: p.boardId,
+              expectedBoardRevision: p.boardRevision,
+              expectedPortalRevision: p.portalRevision,
+            }));
+        }),
+      ),
+    ]);
 
     try {
       return await dispatcher.execute(
@@ -69,12 +98,9 @@ export async function moveSelectionOntoBoard(params: {
           idempotencyKey: idGenerator.nextId(),
           targetBoardId,
           cards,
-          boards: portals.map((p) => ({
-            boardId: p.boardId,
-            expectedBoardRevision: p.boardRevision,
-            expectedPortalRevision: p.portalRevision,
-          })),
+          boards,
           leafPlacement: "unsorted",
+          ...(groupAnchor ? { groupAnchor } : {}),
         }),
       );
     } catch (err) {
