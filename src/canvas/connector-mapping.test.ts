@@ -6,14 +6,20 @@ function card(id: string): CanvasCard {
   return { id, boardId: "home", kind: "note", frame: { x: 0, y: 0, width: 200, height: 80 }, zIndex: 0, revision: 1, groupId: null };
 }
 
-function connector(id: string, fromCardId: string, toCardId: string): CanvasConnector {
-  return { id, fromCardId, toCardId, colorToken: "blue", arrowEnds: "both" };
+function connector(id: string, fromCardId: string, toCardId: string, label?: string | null): CanvasConnector {
+  return { id, fromCardId, toCardId, colorToken: "blue", arrowEnds: "both", label };
 }
 
 describe("connectorsToEdgeLikes", () => {
   it("maps a connector between two cards on the canvas to an edge from `from` to `to`", () => {
-    expect(connectorsToEdgeLikes([connector("c1", "a", "b")], [card("a"), card("b")])).toEqual([
-      { id: "c1", source: "a", target: "b", colorToken: "blue", arrowEnds: "both" },
+    expect(
+      connectorsToEdgeLikes(
+        [connector("c1", "a", "b"), connector("c2", "b", "a", "depends on")],
+        [card("a"), card("b")],
+      ),
+    ).toEqual([
+      { id: "c1", source: "a", target: "b", colorToken: "blue", arrowEnds: "both", label: null },
+      { id: "c2", source: "b", target: "a", colorToken: "blue", arrowEnds: "both", label: "depends on" },
     ]);
   });
 

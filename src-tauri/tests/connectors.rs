@@ -279,6 +279,43 @@ fn update_bumps_the_revision_and_refuses_a_stale_one() {
         ),
         Err(WorkspaceError::NotFound(_))
     ));
+
+    // Whitespace-only label normalizes to None; >200 chars is rejected.
+    let blank_label = repo::update_connector(
+        &mut conn,
+        &UpdateConnectorInput {
+            connector_id: "k1".into(),
+            expected_revision: 3,
+            color_token: None,
+            arrow_ends: None,
+            from_card_id: None,
+            to_card_id: None,
+            label: Some(Some("   \t  ".into())),
+        },
+    )
+    .unwrap();
+    assert_eq!(blank_label.label, None);
+    assert_eq!(blank_label.revision, 4);
+
+    let too_long = "а".repeat(201);
+    assert!(is_constraint(repo::update_connector(
+        &mut conn,
+        &UpdateConnectorInput {
+            connector_id: "k1".into(),
+            expected_revision: 4,
+            color_token: None,
+            arrow_ends: None,
+            from_card_id: None,
+            to_card_id: None,
+            label: Some(Some(too_long.clone())),
+        },
+    )));
+    let mut create_too_long = input("k-long", &home, "a", "c");
+    create_too_long.label = Some(too_long);
+    assert!(is_constraint(repo::create_connector(
+        &mut conn,
+        &create_too_long
+    )));
 }
 
 #[test]

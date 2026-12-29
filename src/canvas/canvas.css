@@ -213,3 +213,54 @@
 .react-flow__edge.selected .connector-edge__hit {
   stroke: var(--focus-halo);
 }
+
+.connector-edge__label-anchor {
+  position: absolute;
+  pointer-events: all;
+  --connector-stroke: var(--connector-default);
+}
+.connector-edge__label-anchor[data-color-token="yellow"] { --connector-stroke: var(--connector-yellow); }
+.connector-edge__label-anchor[data-color-token="pink"] { --connector-stroke: var(--connector-pink); }
+.connector-edge__label-anchor[data-color-token="lavender"] { --connector-stroke: var(--connector-lavender); }
+.connector-edge__label-anchor[data-color-token="blue"] { --connector-stroke: var(--connector-blue); }
+.connector-edge__label-anchor[data-color-token="green"] { --connector-stroke: var(--connector-green); }
+.connector-edge__label-anchor[data-color-token="gray"] { --connector-stroke: var(--connector-gray); }
+
+.connector-edge__label {
+  max-width: 240px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--paper-raised);
+  border: 1px solid color-mix(in srgb, var(--connector-stroke) 48%, var(--edge-subtle));
+  box-shadow: var(--shadow-paper);
+  font: 500 12px/1.35 var(--font-ui);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  user-select: none;
+}
+
+.connector-edge__label-anchor--selected .connector-edge__label {
+  border-color: var(--edge-focus);
+  box-shadow:
+    0 0 0 1px var(--edge-focus),
+    0 0 0 3px var(--focus-halo);
+}
+
+.connector-edge__input {
+  min-width: 88px;
+  max-width: 260px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--paper-raised);
+  border: 1px solid var(--edge-focus);
+  box-shadow:
+    0 0 0 1px var(--edge-focus),
+    0 0 0 3px var(--focus-halo);
+  font: 500 12px/1.35 var(--font-ui);
+  color: var(--ink);
+  text-align: center;
+  outline: none;
+}

@@ -39,6 +39,24 @@ pub const CONNECTOR_COLOR_TOKENS: &[&str] = &[
 ];
 /// Допустимые положения наконечников.
 pub const CONNECTOR_ARROW_ENDS: &[&str] = &["end", "both", "none"];
+/// Максимальная длина подписи на стрелке (в символах Unicode).
+pub const CONNECTOR_LABEL_MAX_CHARS: usize = 200;
+
+fn normalize_label(raw: Option<&str>) -> Result<Option<String>, WorkspaceError> {
+    let Some(text) = raw else {
+        return Ok(None);
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > CONNECTOR_LABEL_MAX_CHARS {
+        return Err(WorkspaceError::ConstraintViolation(format!(
+            "connector label is longer than {CONNECTOR_LABEL_MAX_CHARS} characters"
+        )));
+    }
+    Ok(Some(trimmed.to_string()))
+}
 
 const COLUMNS: &str = "k.id, k.board_id, k.from_card_id, k.to_card_id, k.color_token,
      k.arrow_ends, k.label, k.revision, k.created_at, k.updated_at";
@@ -144,6 +162,7 @@ pub fn create_connector(
     let arrow_ends = input.arrow_ends.as_deref().unwrap_or("end");
     validate_token(color_token, CONNECTOR_COLOR_TOKENS, "color")?;
     validate_token(arrow_ends, CONNECTOR_ARROW_ENDS, "arrow ends")?;
+    let normalized_label = normalize_label(input.label.as_deref())?;
     let now = db::migrations::now_millis();
 
     // BEGIN IMMEDIATE до проверок: проверки и вставка атомарны относительно
@@ -194,7 +213,7 @@ pub fn create_connector(
             input.to_card_id,
             color_token,
             arrow_ends,
-            input.label,
+            normalized_label,
             now
         ],
     )?;
@@ -241,7 +260,7 @@ pub fn update_connector(
         validate_endpoints(&tx, &current.board_id, from_card_id, to_card_id)?;
     }
     let label = match &input.label {
-        Some(label) => label.clone(),
+        Some(raw) => normalize_label(raw.as_deref())?,
         None => current.label.clone(),
     };
 

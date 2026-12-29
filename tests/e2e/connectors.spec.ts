@@ -80,3 +80,23 @@ test("the arrow's context menu changes its colour", async ({ page }) => {
 
   await expect(page.getByTestId("connector")).toHaveAttribute("data-color-token", "blue");
 });
+
+test("double-clicking an arrow edits its label inline with undo and redo", async ({ page }) => {
+  await openFixture(page);
+
+  await page.getByTestId("connector").dblclick();
+  const input = page.getByTestId("connector-label-input");
+  await expect(input).toBeVisible();
+  await input.fill("Depends on");
+  await input.press("Enter");
+
+  const label = page.getByTestId("connector-label");
+  await expect(label).toHaveText("Depends on");
+
+  // Undo clears the label; redo restores it.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.getByTestId("connector-label")).toHaveCount(0);
+
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(page.getByTestId("connector-label")).toHaveText("Depends on");
+});

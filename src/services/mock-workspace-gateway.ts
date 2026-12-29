@@ -81,6 +81,7 @@ import { fileNameFromPath } from "./platform-path";
 import { NOTE_COLOR_OPTIONS } from "../cards/note/note-color";
 import { GROUP_TITLE_MAX_CHARS } from "../cards/group/group-title";
 import { BOARD_COLOR_TOKENS, BOARD_SYMBOL_MAX_CHARS } from "../boards/board-appearance";
+import { CONNECTOR_LABEL_MAX_CHARS, normalizeConnectorLabel } from "../canvas/connector-label";
 
 /**
  * The rejection the Tauri gateway passes on for Rust's
@@ -539,6 +540,12 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
     }
     const colorToken = input.colorToken ?? "default";
     const arrowEnds = input.arrowEnds ?? "end";
+    const normalizedLabel = normalizeConnectorLabel(input.label);
+    if (normalizedLabel !== null && [...normalizedLabel].length > CONNECTOR_LABEL_MAX_CHARS) {
+      return Promise.reject(
+        constraintViolation(`connector label is longer than ${CONNECTOR_LABEL_MAX_CHARS} characters`),
+      );
+    }
     const invalid = this.connectorInputError(input.boardId, input.fromCardId, input.toCardId, colorToken, arrowEnds);
     if (invalid) return Promise.reject(invalid);
     const now = Date.now();
@@ -549,7 +556,7 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       toCardId: input.toCardId,
       colorToken,
       arrowEnds,
-      label: input.label ?? null,
+      label: normalizedLabel,
       revision: 1,
       createdAt: now,
       updatedAt: now,
@@ -568,12 +575,19 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
     if (stored.revision !== input.expectedRevision) {
       return Promise.reject(staleRevision(input.expectedRevision, stored.revision));
     }
+    const normalizedLabel =
+      input.label === undefined ? stored.label : normalizeConnectorLabel(input.label);
+    if (normalizedLabel !== null && [...normalizedLabel].length > CONNECTOR_LABEL_MAX_CHARS) {
+      return Promise.reject(
+        constraintViolation(`connector label is longer than ${CONNECTOR_LABEL_MAX_CHARS} characters`),
+      );
+    }
     const next = {
       fromCardId: input.fromCardId ?? stored.fromCardId,
       toCardId: input.toCardId ?? stored.toCardId,
       colorToken: input.colorToken ?? stored.colorToken,
       arrowEnds: input.arrowEnds ?? stored.arrowEnds,
-      label: input.label === undefined ? stored.label : input.label,
+      label: normalizedLabel,
     };
     const invalid = this.connectorInputError(stored.boardId, next.fromCardId, next.toCardId, next.colorToken, next.arrowEnds);
     if (invalid) return Promise.reject(invalid);

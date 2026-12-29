@@ -155,6 +155,12 @@ export interface CanvasEvents {
   onConnectorSelectionChanged?(e: SelectionChanged): void;
   /** Правый клик по связи. Координаты экранные. */
   onConnectorContextMenu?(id: string, x: number, y: number): void;
+  /** Двойной клик по связи или её подписи (начать редактирование подписи). */
+  onConnectorDoubleClick?(id: string): void;
+  /** Сохранить изменённую подпись связи (`null` — очистить). */
+  onConnectorLabelCommit?(id: string, label: string | null): void;
+  /** Отменить редактирование подписи связи (Escape). */
+  onConnectorLabelCancel?(): void;
 }
 
 /** На каких концах связи стрелка. "end" — только у `to`. */
@@ -168,6 +174,7 @@ export interface CanvasConnector {
   /** Id цветового пресета заметки ('default' — нейтральная серая линия). */
   colorToken: string;
   arrowEnds: CanvasConnectorArrowEnds;
+  label?: string | null;
 }
 
 /** Связь, протянутая от ручки одной карточки, отпущена над другой. */

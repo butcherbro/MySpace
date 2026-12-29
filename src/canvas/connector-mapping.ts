@@ -10,6 +10,7 @@ export interface EdgeLike {
   target: string;
   colorToken: string;
   arrowEnds: CanvasConnectorArrowEnds;
+  label: string | null;
 }
 
 /**
@@ -28,5 +29,6 @@ export function connectorsToEdgeLikes(connectors: CanvasConnector[], cards: Canv
       target: c.toCardId,
       colorToken: c.colorToken,
       arrowEnds: c.arrowEnds,
+      label: c.label ?? null,
     }));
 }

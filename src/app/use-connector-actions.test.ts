@@ -132,11 +132,12 @@ describe("useConnectorActions", () => {
     expect(trashCards).toHaveBeenCalledTimes(1);
   });
 
-  it("offers colours, arrow ends, reverse and delete in the context menu", async () => {
+  it("offers label, colours, arrow ends, reverse and delete in the context menu", async () => {
     const { hook } = await setup([stored]);
     act(() => hook.result.current.handleConnectorContextMenu("c1", 10, 20));
     expect(hook.result.current.connectorMenu).toEqual({ connectorId: "c1", x: 10, y: 20 });
     expect(hook.result.current.connectorMenuActions.map((a) => a.label)).toEqual([
+      "Edit label…",
       "Default",
       "Yellow",
       "Pink",
@@ -150,6 +151,30 @@ describe("useConnectorActions", () => {
       "Reverse direction",
       "Delete connector",
     ]);
+  });
+
+  it("edits, clears and undoes a connector label", async () => {
+    const { gateway, dispatcher, dispatched, hook } = await setup([stored]);
+    act(() => hook.result.current.handleConnectorDoubleClick("c1"));
+    expect(hook.result.current.editingConnectorId).toBe("c1");
+
+    act(() => hook.result.current.handleConnectorLabelCommit("c1", "  depends on  "));
+    expect(hook.result.current.editingConnectorId).toBeNull();
+    await waitFor(() => expect(dispatched.some((a) => a.type === "connectorUpdated")).toBe(true));
+
+    const updated = (await gateway.loadBoardSnapshot("home")).connectors[0];
+    expect(updated).toMatchObject({ id: "c1", label: "depends on", revision: 2 });
+
+    hook.rerender({ connectors: [updated] });
+    act(() => hook.result.current.handleConnectorContextMenu("c1", 0, 0));
+    expect(hook.result.current.connectorMenuActions.map((a) => a.label)).toContain("Remove label");
+
+    await dispatcher.undo();
+    expect((await gateway.loadBoardSnapshot("home")).connectors[0]).toMatchObject({
+      id: "c1",
+      label: null,
+      revision: 3,
+    });
   });
 
   it("menu updates carry the held revision, and choosing the current value writes nothing", async () => {

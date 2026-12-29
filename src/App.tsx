@@ -364,6 +364,7 @@ function App() {
     toCardId: c.toCardId,
     colorToken: c.colorToken,
     arrowEnds: c.arrowEnds,
+    label: c.label,
   })), [state.connectors]);
 
 
@@ -1070,6 +1071,7 @@ function App() {
             viewport={viewport}
             viewportResetToken={boardOpenRevision}
             editingCardId={state.editingCardId}
+            editingConnectorId={connectorActions.editingConnectorId}
             focusRequest={search.focusRequest}
             highlightQuery={search.highlightQuery}
             onScreenToFlowReady={(fn) => {
@@ -1094,6 +1096,9 @@ function App() {
               onConnectorCreate: connectorActions.handleConnectorCreate,
               onConnectorSelectionChanged: connectorActions.handleConnectorSelectionChanged,
               onConnectorContextMenu: connectorActions.handleConnectorContextMenu,
+              onConnectorDoubleClick: connectorActions.handleConnectorDoubleClick,
+              onConnectorLabelCommit: connectorActions.handleConnectorLabelCommit,
+              onConnectorLabelCancel: connectorActions.handleConnectorLabelCancel,
               // Double-click on the empty canvas creates a note directly, top-left
               // corner at the click point, and opens it for editing (todo.md №19,
               // Milanote-style — corrects №10, which routed this through a menu).

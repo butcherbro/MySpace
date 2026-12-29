@@ -8,7 +8,7 @@ import type {
 } from "../services/workspace-gateway";
 import type { WorkspaceCommand } from "./workspace-command";
 
-/** Поля связи, которые меняет update (в v1 подпись из UI не правится). */
+/** Поля связи, которые меняет update (цвет, наконечники, направление, подпись). */
 export type ConnectorPatch = Pick<
   UpdateConnectorInput,
   "colorToken" | "arrowEnds" | "fromCardId" | "toCardId" | "label"
@@ -65,6 +65,7 @@ export class RemoveConnectorCommand implements WorkspaceCommand {
         toCardId: c.toCardId,
         colorToken: c.colorToken,
         arrowEnds: c.arrowEnds,
+        label: c.label,
       });
     }
   }

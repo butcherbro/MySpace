@@ -53,6 +53,8 @@ interface CanvasAdapterProps {
   renderCard: (card: CanvasCard) => ReactNode;
   /** The id of the card currently being edited, if any (forces node rebuild). */
   editingCardId?: string | null;
+  /** The id of the connector whose label is currently being edited, if any. */
+  editingConnectorId?: string | null;
   /** Exposes a screen->board coordinate converter (used for file drops). */
   onScreenToFlowReady?: (fn: (x: number, y: number) => { x: number; y: number }) => void;
   /** Imperative focus request: center + select a card after a board loads. */
@@ -171,6 +173,7 @@ export function CanvasAdapter({
   events,
   renderCard,
   editingCardId = null,
+  editingConnectorId = null,
   onScreenToFlowReady,
   focusRequest = null,
   highlightQuery = "",
@@ -308,6 +311,26 @@ export function CanvasAdapter({
   // Рёбра выводятся на каждом рендере из связей ∩ карточек; состояние холста —
   // только их выделение (React Flow сообщает о нём через onEdgesChange).
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<ReadonlySet<string>>(() => new Set());
+  const eventsRef = useRef(events);
+  useEffect(() => {
+    eventsRef.current = events;
+  }, [events]);
+  const handleEdgeLabelDoubleClick = useCallback(
+    (id: string) => eventsRef.current.onConnectorDoubleClick?.(id),
+    [],
+  );
+  const handleEdgeLabelContextMenu = useCallback(
+    (id: string, x: number, y: number) => eventsRef.current.onConnectorContextMenu?.(id, x, y),
+    [],
+  );
+  const handleEdgeLabelCommit = useCallback(
+    (id: string, label: string | null) => eventsRef.current.onConnectorLabelCommit?.(id, label),
+    [],
+  );
+  const handleEdgeLabelCancel = useCallback(
+    () => eventsRef.current.onConnectorLabelCancel?.(),
+    [],
+  );
   const edges = useMemo<ConnectorEdgeType[]>(
     () =>
       connectorsToEdgeLikes(connectors, cards).map((e) => ({
@@ -318,9 +341,27 @@ export function CanvasAdapter({
         sourceHandle: "out",
         targetHandle: "in",
         selected: selectedEdgeIds.has(e.id),
-        data: { colorToken: e.colorToken, arrowEnds: e.arrowEnds },
+        data: {
+          colorToken: e.colorToken,
+          arrowEnds: e.arrowEnds,
+          label: e.label,
+          editing: editingConnectorId === e.id,
+          onDoubleClick: handleEdgeLabelDoubleClick,
+          onContextMenu: handleEdgeLabelContextMenu,
+          onLabelCommit: handleEdgeLabelCommit,
+          onLabelCancel: handleEdgeLabelCancel,
+        },
       })),
-    [connectors, cards, selectedEdgeIds],
+    [
+      connectors,
+      cards,
+      selectedEdgeIds,
+      editingConnectorId,
+      handleEdgeLabelDoubleClick,
+      handleEdgeLabelContextMenu,
+      handleEdgeLabelCommit,
+      handleEdgeLabelCancel,
+    ],
   );
 
   // Выделение не должно переживать саму связь: иначе после удаления и undo
@@ -572,6 +613,11 @@ export function CanvasAdapter({
   const handleEdgeContextMenu = (event: React.MouseEvent, edge: ConnectorEdgeType) => {
     event.preventDefault();
     events.onConnectorContextMenu?.(edge.id, event.clientX, event.clientY);
+  };
+
+  const handleEdgeDoubleClick = (event: React.MouseEvent, edge: ConnectorEdgeType) => {
+    event.stopPropagation();
+    events.onConnectorDoubleClick?.(edge.id);
   };
 
   const handleNodeDragStop = (
@@ -880,7 +926,8 @@ export function CanvasAdapter({
   const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if ((e.metaKey || e.ctrlKey) && isShortcutKey(e, "a", "KeyA")) {
       const target = e.target as HTMLElement;
-      const isEditing = target.tagName === "TEXTAREA" || target.isContentEditable;
+      const isEditing =
+        target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable;
       if (!isEditing) {
         e.preventDefault();
         const allIds = cards.map((c) => c.id);
@@ -950,6 +997,7 @@ export function CanvasAdapter({
         isValidConnection={isValidConnection}
         onConnect={handleConnect}
         onEdgeContextMenu={handleEdgeContextMenu}
+        onEdgeDoubleClick={handleEdgeDoubleClick}
         edgesFocusable={false}
         nodesFocusable
         elementsSelectable
