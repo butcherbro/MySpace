@@ -114,6 +114,7 @@ pub fn load_home_board(conn: &Connection) -> Result<BoardSummary, WorkspaceError
                     size_bytes: row.get(11)?,
                     file_path: row.get(12)?,
                     sha256: row.get(13)?,
+                    blob_available: None,
                 })
             } else {
                 None
@@ -154,6 +155,7 @@ pub fn list_boards(conn: &Connection) -> Result<Vec<BoardSummary>, WorkspaceErro
                 size_bytes: row.get(11)?,
                 file_path: row.get(12)?,
                 sha256: row.get(13)?,
+                blob_available: None,
             })
         } else {
             None
@@ -198,6 +200,7 @@ pub(super) fn load_board_summary(
                     size_bytes: row.get(11)?,
                     file_path: row.get(12)?,
                     sha256: row.get(13)?,
+                    blob_available: None,
                 })
             } else {
                 None

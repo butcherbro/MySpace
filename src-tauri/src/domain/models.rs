@@ -406,6 +406,11 @@ pub struct AssetDto {
     /// keeps older JSON (without the field) deserialisable.
     #[serde(default)]
     pub sha256: Option<String>,
+    /// `Some(false)` when the asset metadata arrived via LAN sync before the
+    /// blob file landed in `assets/`; `Some(true)` once verified on disk;
+    /// `None` when disk presence was not checked (in-memory DB tests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob_available: Option<bool>,
 }
 
 /// A File Card: a text-like file copied into the managed asset store with a
@@ -663,6 +668,16 @@ pub struct CardsReceipt {
 #[serde(rename_all = "camelCase")]
 pub struct ViewportReceipt {
     pub revision: i64,
+}
+
+/// Connection details for the built-in stdio MCP server (`myspace --mcp`),
+/// resolved from the running binary's own path (`current_exe()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpConnectionInfo {
+    pub command: String,
+    pub args: Vec<String>,
+    pub platform: String,
 }
 
 /// Input for updating a board's fallback tile color and/or custom symbol/icon.

@@ -472,6 +472,7 @@ async fn insert_raw_asset(node: &Node, file_path: &str, bytes: &[u8]) -> String 
             size_bytes: bytes.len() as i64,
             file_path: file_path.into(),
             sha256: Some(sha.clone()),
+            blob_available: None,
         }))
         .await
         .unwrap();

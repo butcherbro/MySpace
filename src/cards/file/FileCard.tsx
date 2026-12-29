@@ -84,6 +84,8 @@ export const FileCard = memo(function FileCard({ file, onOpen, onReveal, onResiz
   const ext = extOf(file.asset.fileName);
   const isText = TEXT_EXTS.has(ext);
   const officeLabel = OFFICE_LABELS[ext];
+  const blobReady = file.asset.blobAvailable !== false;
+  const thumbReady = file.previewAsset !== null && file.previewAsset.blobAvailable !== false;
 
   const onMove = (event: PointerEvent) => {
     if (!start.current) return;
@@ -112,7 +114,8 @@ export const FileCard = memo(function FileCard({ file, onOpen, onReveal, onResiz
         type="button"
         className="file-card__open nodrag nopan"
         aria-label={`Open ${file.asset.fileName}`}
-        title="Open in app"
+        title={blobReady ? "Open in app" : "Waiting for file…"}
+        disabled={!blobReady}
         onClick={(e) => {
           e.stopPropagation();
           onOpen(file.id);
@@ -163,12 +166,18 @@ export const FileCard = memo(function FileCard({ file, onOpen, onReveal, onResiz
           </span>
           <div className="file-card__meta">
             <strong title={file.asset.fileName}>{file.asset.fileName}</strong>
-            <span>{formatSize(file.asset.sizeBytes)}</span>
+            <span>
+              {blobReady ? formatSize(file.asset.sizeBytes) : `${formatSize(file.asset.sizeBytes)} · Waiting for file…`}
+            </span>
           </div>
           {actions}
         </header>
         <div className="file-card__placeholder" data-testid="file-preview">
-          {file.previewAsset ? (
+          {!blobReady ? (
+            <span className="file-card__waiting" data-testid="asset-waiting" role="status">
+              Waiting for file…
+            </span>
+          ) : thumbReady && file.previewAsset ? (
             <img
               className="file-card__thumb"
               src={assetUrl(file.previewAsset.filePath)}
@@ -233,11 +242,23 @@ export const FileCard = memo(function FileCard({ file, onOpen, onReveal, onResiz
         </span>
         <div className="file-card__meta">
           <strong title={file.asset.fileName}>{file.asset.fileName}</strong>
-          <span>{formatSize(file.asset.sizeBytes)}</span>
+          <span>
+            {blobReady ? (
+              formatSize(file.asset.sizeBytes)
+            ) : (
+              <span data-testid={!useIframePreview && file.previewText ? "asset-waiting" : undefined}>
+                {formatSize(file.asset.sizeBytes)} · Waiting for file…
+              </span>
+            )}
+          </span>
         </div>
         {actions}
       </header>
-      {useIframePreview ? (
+      {!blobReady && (useIframePreview || !file.previewText) ? (
+        <div className="file-card__waiting-body" data-testid="asset-waiting" role="status">
+          Waiting for file…
+        </div>
+      ) : useIframePreview ? (
         <iframe
           className="file-card__html"
           data-testid="file-preview"

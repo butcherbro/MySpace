@@ -194,6 +194,11 @@ export interface AssetDto {
   filePath: string;
   /** Content hash used for dedup on import; absent on assets predating it. */
   sha256?: string | null;
+  /**
+   * `false` when metadata synced over LAN before the blob file finished downloading;
+   * `true` or `undefined` when available on disk.
+   */
+  blobAvailable?: boolean;
 }
 
 /** An image card: a static image plus an editable rich-text caption. */
@@ -294,6 +299,13 @@ export interface FilesystemAliasDto {
 export interface DeviceIdentity {
   deviceId: string;
   deviceName: string;
+}
+
+/** Local stdio MCP server command & arguments for this installation (`myspace --mcp`). */
+export interface McpConnectionInfo {
+  command: string;
+  args: string[];
+  platform: "macos" | "windows" | "linux";
 }
 
 /** A File Card: a text-like file copied into the managed asset store. */
@@ -795,6 +807,7 @@ export interface WorkspaceGateway {
   setFilesystemAliasLocalTarget(cardId: string, path: string): Promise<FilesystemAliasDto>;
   getDeviceIdentity(): Promise<DeviceIdentity>;
   renameDevice(name: string): Promise<DeviceIdentity>;
+  getMcpConnectionInfo(): Promise<McpConnectionInfo>;
   createFileCard(input: CreateFileCardInput): Promise<FileCardDto>;
   openFileCard(cardId: string): Promise<void>;
   revealFileCard(cardId: string): Promise<void>;

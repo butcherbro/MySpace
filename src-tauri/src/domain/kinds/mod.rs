@@ -119,6 +119,7 @@ pub(crate) fn asset_at(row: &Row<'_>, first: usize) -> rusqlite::Result<Option<A
         size_bytes: row.get(first + 5)?,
         file_path: row.get(first + 6)?,
         sha256: row.get(first + 7)?,
+        blob_available: None,
     }))
 }
 

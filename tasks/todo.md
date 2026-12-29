@@ -485,9 +485,8 @@ P2 / platform:
 - [x] sha2 0.10 → 0.11 and hmac 0.12 → 0.13 (Dependabot #7, #8): landed together in #22
       (2026-10-02). digest 0.11 dropped LowerHex, so hashes go through `hex_lower` in
       `sync/pairing.rs`; output is byte-identical to the old `{:x}` (known-vector test).
-- [ ] tauri-apps/tauri-action 0 → 1 (Dependabot #4): changes the release pipeline
-      that was just proven working on v0.2.4. Do it as its own change before the next
-      release, reading the v1 migration notes; verify with a full release run.
+- [x] tauri-apps/tauri-action 0 → 1 (Dependabot #4, закрыто 2026-12-30 в `c2c656c` под `0.3.4`):
+      updated `.github/workflows/release.yml` and `docs/release.md` to `tauri-apps/tauri-action@v1`.
 - [ ] dtolnay/rust-toolchain 1.98 → 1.120 (Dependabot #5 closed, `ignore this minor
       version`; #26 for 1.119.0 closed 2026-10-29 for the same reason — rustup reports
       the version as nonexistent): the install step itself failed in CI. The toolchain is pinned to match
@@ -609,11 +608,11 @@ P2 / platform:
       сделаны 2026-12-23 (ADR-0013, «Revision 2026-12-23: copy & paste of
       groups»). Ограничения v1: авто-расширение,
       плавающая панель, меню холста внутри рамки — нет; см. ADR-0013.
-      Follow-up из ревью 2026-10-28 (не сделано): (а) если React Flow прерывает
-      жест без `onNodeDragStop` (узел удалён во время drag, мультитач, потерянный
-      pointerup в WKWebView), `groupDragRef` не очищается и члены остаются
-      сдвинутыми визуально — для группового drag window-слушатели pointerup не
-      ставятся (`handleNodeDragStart` выходит раньше); (б) `withSelectionZ`
+      Follow-up из ревью 2026-10-28: (а) `groupDragRef` при прерывании жеста без
+      `onNodeDragStop` (`pointercancel`, `window` `blur`, `visibilitychange`, Escape) —
+      закрыто 2026-12-30 в `7a4484e` (`cancelInterruptedGesture` в `CanvasAdapter.tsx`
+      очищает `groupDragRef`, возвращает смещённых членов на места и отменяет сессию
+      перетаскивания без сохранения); (б) `withSelectionZ`
       создаёт новые объекты для выделенных узлов на каждом изменении `nodes`,
       так что при drag группы с выделенными заметками React Flow перерисовывает
       их на каждом кадре — подъём z стоит хранить в state. (в) Undo перемещения
@@ -641,8 +640,10 @@ P2 / platform:
       `trash_batch`. Мануал и подключение хостов: `docs/agents.md`.
 - [ ] Проверить на Windows release-сборке: `myspace.exe --mcp` отвечает по stdio
       (GUI subsystem; CI проверяет только debug). Проверка из `docs/agents.md`, шаг 4.
-- [ ] Кнопка «Подключить агента» в настройках: показывает и копирует конфиг с реальным
-      путём к исполняемому файлу (`current_exe`), чтобы не искать его вручную.
+- [x] Кнопка «Подключить агента» в UI (закрыто 2026-12-30 в `3e2d47f`, `0.3.4`): пилюля
+      `Agents` в верхней панели и пункт `Connect agent…` в меню показывает и копирует готовые
+      конфиги MCP (JSON, Claude Code / Codex CLI, Codex TOML, VS Code, промпт самоподключения)
+      с реальным путём `std::env::current_exe()` (`get_mcp_connection_info`).
 - [ ] Входящие для удалённых агентов (бот на сервере → устройства): только запись, только
       доска «Входящие». Сначала ADR (сервис на сервере пользователя рядом с агентом, позже
       он же — relay фазы 2 ADR-0011), затем pull-клиент в приложении.
@@ -882,11 +883,18 @@ M3 Max, release-сборка, код `main` (f443eb4). В норме: снапш
       не сравнивал цвет, а `noteColorChanged` ревизию не растит. Теперь `colorToken` входит в
       `CanvasCard` и в сравнение (`canvas-mapping.ts`, `App.tsx`), тест в
       `canvas-mapping.test.ts`.
-- [ ] По чтению кода (не воспроизводилось): заметка, удалённая или перенесённая на другом
+- [x] (закрыто 2026-12-30 в `7a4484e`, `0.3.4`: удалённая заметка спасается в `Conflict copy`,
+      перенесённая на другую доску или в `Unsorted` дочитывается через `readCard` и сохраняется
+      напрямую либо через `Conflict copy`, а `saveImageCaption` и `saveEmbedDescription`
+      повторяют запись при нетекстовом `stale_revision` и создают `Conflict copy` заметку при
+      реальном конфликте текста)
+      По чтению кода (не воспроизводилось): заметка, удалённая или перенесённая на другом
       устройстве во время набора, — `judgeNoteSave` не находит карточку, unmount-flush молча
       ничего не пишет. Подпись картинки и описание ссылки конфликтов не знают:
       last-writer-wins, теряется чужой текст.
-- [ ] Синхронная ветка `onSaved` на чистом черновике (`use-document-draft.ts`, `handleBlur` /
+- [x] (закрыто 2026-12-30 в `7a4484e`, `0.3.4`: чистые черновики вызывают `onSaved` только при
+      `editingRef.current !== false`)
+      Синхронная ветка `onSaved` на чистом черновике (`use-document-draft.ts`, `handleBlur` /
       `handleFinalize`) не проверяет `editingRef`: `flushAllDrafts("finalize")` при смене доски
       зовёт её у каждой смонтированной заметки, N раз `editingStopped` + фокус холста.
       Сейчас безвредно (идемпотентно), но стоит пропускать по той же проверке.
@@ -905,14 +913,7 @@ M3 Max, release-сборка, код `main` (f443eb4). В норме: снапш
 Каноническая точка входа для продолжения работы (см. также `.continue-here.md` и `tasks/current-state.md`).
 
 ### 0. Пуш и релиз `v0.3.3` в GitHub
-- [ ] Из обычного Terminal запушить ветку `/Users/bro/Projects/MySpace-group-move` (`feat/group-cross-board-move`), открыть и влить PR в `main`:
-  ```zsh
-  cd /Users/bro/Projects/MySpace-group-move && git push -u origin feat/group-cross-board-move
-  ```
-- [ ] На `main` поставить и запушить тег `v0.3.3`, чтобы GitHub Actions собрал macOS Apple Silicon / Intel + Windows и опубликовал `latest.json`:
-  ```zsh
-  git checkout main && git pull && git tag v0.3.3 && git push origin v0.3.3
-  ```
+- [x] (выполнено 2026-12-29: PR `#68` влит в `main` как `7af18d0`, тег `v0.3.3` поставлен и запушен)
 
 ### 1. Завершить `feat/agent-placement` (`/Users/bro/Projects/MySpace`)
 - [x] (закрыто 2026-12-29 в `1f0f745`, включено в единый релиз `0.3.3`) Свободная сеточная раскладка `placement.rs` для `add_items` / `create_board` (с фильтром `unsorted = 0`) и MCP-инструмент `arrange_cards` с поддержкой рамок `group` и их транзитивных членов.
@@ -925,13 +926,13 @@ M3 Max, release-сборка, код `main` (f443eb4). В норме: снапш
 - [x] **2.5 Редактирование подписей на стрелках (`connectors.label`)** (закрыто 2026-12-29 в `eae9c62`) — инлайн-редактор по двойному клику на стрелку или её подпись + пункты контекстного меню связи с `Undo/Redo`.
 
 ### 3. Агенты и удалённый Inbox
-- [ ] **3.1 Кнопка «Подключить агента» в UI** — показывать и копировать готовый MCP-конфиг с реальным путём `current_exe()`.
+- [x] **3.1 Кнопка «Подключить агента» в UI** (закрыто 2026-12-30 в `3e2d47f`, `0.3.4`) — пилюля `Agents` в топ-баре + пункт `Connect agent…` в меню с реальным путём `current_exe()` и автокопированием конфигов для Claude, Codex, Cursor, VS Code и промпта агенту.
 - [ ] **3.2 Проверка `myspace.exe --mcp` на живой Windows release-сборке** (шаг 4 из `docs/agents.md`).
 - [ ] **3.3 ADR + сетевой «Входящие» (Inbox)** для облачных агентов и серверного Telegram-бота.
 
 ### 4. Надёжность, безопасность и уборка
-- [ ] **4.1 Состояние «Ожидание файла…»** для картинок/файлов, чей блоб ещё докачивается по LAN, вместо битого изображения.
-- [ ] **4.2 Полировка редких гонок:** очистка `groupDragRef` на `pointercancel`/blur; сохранение текста заметки, удалённой на другом устройстве во время набора; conflict-copy для подписей картинок и описаний ссылок.
+- [x] **4.1 Состояние «Ожидание файла…»** (закрыто 2026-12-30 в `ded4e88` / `017d8de`, `0.3.4`) — `AssetDto.blobAvailable` и плашка `Waiting for file…` для картинок, файлов, превью ссылок и обложек досок до докачки блоба по LAN с автопереходом на `sync-applied`.
+- [x] **4.2 Полировка редких гонок** (закрыто 2026-12-30 в `7a4484e`, `0.3.4`) — очистка `groupDragRef` на `pointercancel`/`blur`/`visibilitychange`/Escape; фильтр `editingRef` на чистых черновиках; спасение текста заметки, удалённой или перенесённой на другом устройстве во время набора; `stale_revision`-ретрай и `Conflict copy` для подписей картинок и описаний ссылок.
 - [ ] **4.3 Приватный ключ устройства в OS Keychain / DPAPI** вместо хранения в SQLite `local_meta`.
-- [ ] **4.4 Обновление `tauri-action 0 → 1` (PR #4)** и удаление старых уже влитых worktree (`MySpace-connectors`, `MySpace-sync-compat`).
+- [x] **4.4 Обновление `tauri-action 0 → 1` (PR #4)** и удаление старых уже влитых worktree (`MySpace-connectors`, `MySpace-sync-compat`) — закрыто 2026-12-30 в `c2c656c`.
 

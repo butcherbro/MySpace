@@ -1336,5 +1336,136 @@ describe("useCardEdits", () => {
 
       expect(test.createNote).toHaveBeenCalledWith(expect.objectContaining({ documentJson: typed }));
     });
+
+    it("rescues typed text into a Conflict copy note when the note was deleted externally during editing", async () => {
+      const original = note({ id: "note-1", frame: { x: 40, y: 80, width: 240, height: 120 } });
+      const test = harness({
+        cards: [original],
+        updateNote: vi.fn().mockRejectedValueOnce({ code: "not_found", message: "note-1" }),
+      });
+      openHome(test, [original]);
+      const d = draftOf(base);
+
+      const conflict = await act(async () =>
+        test.result.current.handleUpdateNote("note-1", text("rescued"), d.options(text("rescued"))),
+      );
+
+      expect(conflict).toMatchObject({ copyId: "cmd-1", editingMovedTo: null });
+      expect(test.createNote).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "cmd-1",
+          boardId: "home",
+          documentJson: copyOf(text("rescued")),
+          frame: { x: 304, y: 80, width: 240, height: 120 },
+        }),
+      );
+      expect(test.cardsRef.current.map((c) => c.id)).toEqual(["cmd-1"]);
+    });
+
+    it("saves typed text directly into the note when it moved to another board without conflicting edits", async () => {
+      const original = note({ id: "note-1", boardId: "home", revision: 1 });
+      const movedAway = note({ id: "note-1", boardId: "other-board", revision: 3, documentJson: base });
+      const test = harness({
+        cards: [],
+        readCard: vi.fn(async () => movedAway),
+      });
+      openHome(test, [original]);
+      const d = draftOf(base);
+      // First autosave remembers the note anchor, then an external reload removes it from Home.
+      await act(async () => {
+        await test.result.current.handleUpdateNote("note-1", text("v1"), d.options(text("v1")));
+      });
+      openHome(test, []);
+      movedAway.documentJson = text("v1");
+
+      await act(async () => {
+        await test.result.current.handleUpdateNote("note-1", text("v2"), d.options(text("v2")));
+      });
+
+      expect(test.updateNote).toHaveBeenLastCalledWith({
+        id: "note-1",
+        expectedRevision: 3,
+        documentJson: text("v2"),
+      });
+      expect(test.createNote).not.toHaveBeenCalled();
+    });
+
+    it("saves a conflicting image caption as a Conflict copy note while preserving the stored caption", async () => {
+      const img = image({ id: "image-1", revision: 1, captionJson: emptyDoc });
+      const storedImg = image({ id: "image-1", revision: 2, captionJson: theirs, captionPlainText: "theirs" });
+      const test = harness({
+        cards: [img],
+        updateImageCaption: vi.fn().mockRejectedValueOnce(stale()),
+        readCard: vi.fn(async () => storedImg),
+      });
+      openHome(test, [img]);
+      const d = draftOf(emptyDoc);
+
+      const conflict = await act(async () =>
+        test.result.current.handleFinalizeImageCaption("image-1", text("my caption"), d.options(text("my caption"))),
+      );
+
+      expect(conflict).toEqual({ stored: theirs, copyId: "cmd-1", editingMovedTo: null });
+      expect(test.createNote).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "cmd-1",
+          boardId: "home",
+          documentJson: copyOf(text("my caption")),
+        }),
+      );
+      expect(test.cardsRef.current.find((c) => c.id === "image-1")).toMatchObject({
+        revision: 2,
+        captionJson: theirs,
+      });
+    });
+
+    it("retries link description save when link enrichment bumped revision without editing the description, and makes a Conflict copy when description diverged", async () => {
+      const link = embed({ id: "embed-1", revision: 1, descriptionJson: emptyDoc });
+      const enrichedSameDesc = embed({
+        id: "embed-1",
+        revision: 2,
+        title: "Fetched title",
+        descriptionJson: emptyDoc,
+      });
+      const divergedDesc = embed({
+        id: "embed-1",
+        revision: 3,
+        descriptionJson: theirs,
+        descriptionPlainText: "theirs",
+      });
+      const updateEmbedDescription = vi
+        .fn()
+        .mockRejectedValueOnce(stale())
+        .mockResolvedValueOnce({ id: "embed-1", revision: 3, plainText: "first" })
+        .mockRejectedValueOnce({ code: "stale_revision", message: { expected: 3, actual: 4 } });
+      const readCard = vi.fn().mockResolvedValueOnce(enrichedSameDesc).mockResolvedValueOnce(divergedDesc);
+      const test = harness({
+        cards: [link],
+        updateEmbedDescription,
+        readCard,
+      });
+      openHome(test, [link]);
+      const d = draftOf(emptyDoc);
+
+      // 1) Enrichment only changed title -> retried cleanly at revision 2 without creating a conflict copy!
+      await act(async () => {
+        await test.result.current.handleUpdateEmbedDescription("embed-1", text("first"), d.options(text("first")));
+      });
+      expect(updateEmbedDescription).toHaveBeenNthCalledWith(2, {
+        id: "embed-1",
+        expectedRevision: 2,
+        descriptionJson: text("first"),
+      });
+      expect(test.createNote).not.toHaveBeenCalled();
+
+      // 2) Another device rewrote the description -> saved as a Conflict copy note!
+      const conflict = await act(async () =>
+        test.result.current.handleFinalizeEmbedDescription("embed-1", text("second"), d.options(text("second"))),
+      );
+      expect(conflict).toEqual({ stored: theirs, copyId: "cmd-1", editingMovedTo: null });
+      expect(test.createNote).toHaveBeenCalledWith(
+        expect.objectContaining({ documentJson: copyOf(text("second")) }),
+      );
+    });
   });
 });

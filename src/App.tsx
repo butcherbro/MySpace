@@ -38,6 +38,8 @@ import { TrashDrawer } from "./components/trash/TrashDrawer";
 import { EmptyTrashDialog } from "./components/trash/EmptyTrashDialog";
 import { RestoreDialog } from "./backup/restore-dialog";
 import { DevicesDialog } from "./sync/DevicesDialog";
+import { ConnectAgentDialog } from "./agents/ConnectAgentDialog";
+import { Icon } from "./components/icons/Icon";
 import { UpdatePrompt } from "./updates/UpdatePrompt";
 import { useUpdateCheck } from "./updates/use-update-check";
 import { SyncStatusPill } from "./sync/SyncStatusPill";
@@ -193,6 +195,7 @@ function App() {
   });
   const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
   const [devicesDialogOpen, setDevicesDialogOpen] = useState(false);
+  const [connectAgentOpen, setConnectAgentOpen] = useState(false);
 
 
   const {
@@ -296,6 +299,7 @@ function App() {
     cardWrites,
     queueRef,
     cardsRef,
+    boardRef,
     dispatcher,
     idGenerator,
     recordErrorReport: recordReport,
@@ -356,6 +360,18 @@ function App() {
     groupTitle: c.kind === "group" ? c.title : undefined,
     groupColorToken: c.kind === "group" ? c.colorToken : undefined,
     colorToken: c.kind === "note" ? c.colorToken : undefined,
+    assetBlobsReady:
+      c.kind === "image"
+        ? c.asset.blobAvailable !== false
+        : c.kind === "file"
+          ? c.asset.blobAvailable !== false && c.previewAsset?.blobAvailable !== false
+          : c.kind === "embed"
+            ? c.previewAsset?.blobAvailable !== false && c.faviconAsset?.blobAvailable !== false
+            : c.kind === "board_portal"
+              ? c.target.coverAsset?.blobAvailable !== false
+              : c.kind === "board_shortcut"
+                ? c.target?.coverAsset?.blobAvailable !== false
+                : undefined,
   })), [state.cards]);
   const cardsById = useMemo(() => new Map(state.cards.map((c) => [c.id, c])), [state.cards]);
   const canvasConnectors: CanvasConnector[] = useMemo(() => state.connectors.map((c) => ({
@@ -691,6 +707,17 @@ function App() {
               loading={search.loading}
               onSelect={(result) => void search.onSelect(result)}
             />
+            <button
+              type="button"
+              className="sync-status-pill"
+              data-testid="connect-agent-pill"
+              aria-label="Connect Agent"
+              title="Connect Agent (MCP)"
+              onClick={() => setConnectAgentOpen(true)}
+            >
+              <Icon name="agent" className="sync-status-pill__icon" />
+              <span className="sync-status-pill__label">Agents</span>
+            </button>
             <SyncStatusPill gateway={gateway} onOpen={() => setDevicesDialogOpen(true)} />
             <UndoRedoControls
               dispatcher={dispatcher}
@@ -980,6 +1007,7 @@ function App() {
             onEmptyTrash={trash.requestEmpty}
             onRestoreFromBackup={() => setRestoreDialogOpen(true)}
             onOpenDevices={() => setDevicesDialogOpen(true)}
+            onConnectAgent={() => setConnectAgentOpen(true)}
             onCheckForUpdates={updates.supported ? () => void updates.checkNow() : undefined}
             appVersion={APP_VERSION}
           />
@@ -990,6 +1018,14 @@ function App() {
             <div className="devices-dialog-backdrop" onClick={() => setDevicesDialogOpen(false)} />
             <div className="devices-dialog-overlay">
               <DevicesDialog gateway={gateway} onClose={() => setDevicesDialogOpen(false)} />
+            </div>
+          </>
+        )}
+        {connectAgentOpen && (
+          <>
+            <div className="devices-dialog-backdrop" onClick={() => setConnectAgentOpen(false)} />
+            <div className="devices-dialog-overlay">
+              <ConnectAgentDialog gateway={gateway} onClose={() => setConnectAgentOpen(false)} />
             </div>
           </>
         )}
@@ -1093,6 +1129,7 @@ function App() {
               onPortalHighlight: setHighlightedPortalId,
               onCardDragMove: crossBoardDragSession.onDragMove,
               onCardDragEnd: handleCardDragEnd,
+              onCardDragCancel: crossBoardDragSession.cancelDrag,
               onConnectorCreate: connectorActions.handleConnectorCreate,
               onConnectorSelectionChanged: connectorActions.handleConnectorSelectionChanged,
               onConnectorContextMenu: connectorActions.handleConnectorContextMenu,

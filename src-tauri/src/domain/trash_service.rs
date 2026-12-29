@@ -446,6 +446,7 @@ fn asset_from_row(
         size_bytes: row.get(format!("{prefix}_size_bytes").as_str())?,
         file_path: row.get(format!("{prefix}_file_path").as_str())?,
         sha256: row.get(format!("{prefix}_sha256").as_str())?,
+        blob_available: None,
     }))
 }
 

@@ -57,6 +57,12 @@ export interface CanvasCard {
    * и без него открытая заметка остаётся на экране прежнего цвета.
    */
   colorToken?: string;
+  /**
+   * True when every asset referenced by the card has its blob on disk (`false`
+   * while LAN sync is still fetching a blob). Re-render key because blob arrival
+   * does not bump card `revision`.
+   */
+  assetBlobsReady?: boolean;
 }
 
 /** A point in board-space coordinates. */
@@ -149,6 +155,8 @@ export interface CanvasEvents {
    *  Returns true when the drop was consumed (pinned to Quick Boards or moved
    *  to a portal), so the canvas must not also persist a plain reposition. */
   onCardDragEnd?(): boolean | void;
+  /** An in-flight card drag was aborted (pointercancel / window blur) without dropping. */
+  onCardDragCancel?(): void;
   /** Связь протянута от одной карточки к другой (никогда к самой себе). */
   onConnectorCreate?(e: ConnectorRequested): void;
   /** Изменился набор выделенных связей. */

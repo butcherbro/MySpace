@@ -281,6 +281,7 @@ pub fn run() {
             commands::filesystem_aliases::set_filesystem_alias_local_target,
             commands::device::get_device_identity,
             commands::device::rename_device,
+            commands::mcp::get_mcp_connection_info,
             commands::filesystem_aliases::create_file_card,
             commands::filesystem_aliases::open_file_card,
             commands::filesystem_aliases::reveal_file_card,

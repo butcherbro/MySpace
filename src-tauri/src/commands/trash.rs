@@ -74,7 +74,10 @@ pub async fn trash_selection(
 pub async fn list_trash(ws: State<'_, Workspace>) -> Result<TrashSummaryDto, WorkspaceError> {
     let ws = ws.inner().clone();
     instrument_async("list_trash", async move {
-        ws.read(trash_service::list_trash).await
+        let assets_dir = ws.paths().assets_dir();
+        let mut summary = ws.read(trash_service::list_trash).await?;
+        crate::domain::asset_service::mark_trash_blobs(&assets_dir, &mut summary);
+        Ok(summary)
     })
     .await
 }

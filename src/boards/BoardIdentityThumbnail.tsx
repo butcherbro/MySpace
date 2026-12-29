@@ -45,7 +45,7 @@ export function BoardIdentityThumbnail({
   const color = COLOR_VARS[colorToken] ?? COLOR_VARS.ink;
   const glyph = symbol ?? firstGrapheme(title);
 
-  if (coverAsset) {
+  if (coverAsset && coverAsset.blobAvailable !== false) {
     return (
       <span
         className={`board-identity-thumbnail board-identity-thumbnail--${size}`}

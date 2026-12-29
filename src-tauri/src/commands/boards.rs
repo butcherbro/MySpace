@@ -27,8 +27,12 @@ pub async fn load_board_snapshot(
 ) -> Result<BoardSnapshot, WorkspaceError> {
     let ws = ws.inner().clone();
     instrument_async("load_board_snapshot", async move {
-        ws.read(move |conn| workspace_repository::load_board_snapshot(conn, &board_id))
-            .await
+        let assets_dir = ws.paths().assets_dir();
+        let mut snapshot = ws
+            .read(move |conn| workspace_repository::load_board_snapshot(conn, &board_id))
+            .await?;
+        crate::domain::asset_service::mark_snapshot_blobs(&assets_dir, &mut snapshot);
+        Ok(snapshot)
     })
     .await
 }
@@ -38,7 +42,10 @@ pub async fn load_board_snapshot(
 pub async fn get_home_board(ws: State<'_, Workspace>) -> Result<BoardSummary, WorkspaceError> {
     let ws = ws.inner().clone();
     instrument_async("get_home_board", async move {
-        ws.read(workspace_repository::load_home_board).await
+        let assets_dir = ws.paths().assets_dir();
+        let mut board = ws.read(workspace_repository::load_home_board).await?;
+        crate::domain::asset_service::mark_board_summary_blobs(&assets_dir, &mut board);
+        Ok(board)
     })
     .await
 }

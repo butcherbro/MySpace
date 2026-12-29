@@ -82,7 +82,7 @@ published (bump the version instead).
 1. `create-release` checks the tag against the three version fields and
    creates a **draft** release in `MySpace-releases` (or reuses the draft of a
    previous failed run).
-2. `build` (one job per platform) runs `tauri-apps/tauri-action@v0` (0.6.x)
+2. `build` (one job per platform) runs `tauri-apps/tauri-action@v1`
    with `owner: butcherbro`, `repo: MySpace-releases`, `releaseId` of that
    draft and `tagName`. It uploads the installers, updater bundles and
    signatures, and merges its platform into `latest.json`.
