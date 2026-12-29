@@ -57,9 +57,18 @@ pub async fn create_embed_card(
 ) -> Result<EmbedCardDto, WorkspaceError> {
     let ws = ws.inner().clone();
     instrument_async("create_embed_card", async move {
-        ws.apply(Mutation::CreateEmbedCard(input))
+        let assets_dir = ws.paths().assets_dir();
+        let mut embed = ws
+            .apply(Mutation::CreateEmbedCard(input))
             .await?
-            .into_embed()
+            .into_embed()?;
+        if let Some(asset) = embed.preview_asset.as_mut() {
+            crate::domain::asset_service::mark_asset_blob(&assets_dir, asset);
+        }
+        if let Some(asset) = embed.favicon_asset.as_mut() {
+            crate::domain::asset_service::mark_asset_blob(&assets_dir, asset);
+        }
+        Ok(embed)
     })
     .await
 }
@@ -72,7 +81,13 @@ pub async fn clone_file_card(
 ) -> Result<CardDto, WorkspaceError> {
     let ws = ws.inner().clone();
     instrument_async("clone_file_card", async move {
-        ws.apply(Mutation::CloneFileCard(input)).await?.into_card()
+        let assets_dir = ws.paths().assets_dir();
+        let mut card = ws
+            .apply(Mutation::CloneFileCard(input))
+            .await?
+            .into_card()?;
+        crate::domain::asset_service::mark_card_blobs(&assets_dir, &mut card);
+        Ok(card)
     })
     .await
 }
@@ -86,9 +101,13 @@ pub async fn create_board_shortcut(
 ) -> Result<CardDto, WorkspaceError> {
     let ws = ws.inner().clone();
     instrument_async("create_board_shortcut", async move {
-        ws.apply(Mutation::CreateBoardShortcut(input))
+        let assets_dir = ws.paths().assets_dir();
+        let mut card = ws
+            .apply(Mutation::CreateBoardShortcut(input))
             .await?
-            .into_card()
+            .into_card()?;
+        crate::domain::asset_service::mark_card_blobs(&assets_dir, &mut card);
+        Ok(card)
     })
     .await
 }

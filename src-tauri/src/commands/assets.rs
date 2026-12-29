@@ -32,7 +32,8 @@ pub async fn import_asset(
         let replay = ws
             .read(move |conn| asset_service::load_asset(conn, &replay_id))
             .await?;
-        if let Some(existing) = replay {
+        if let Some(mut existing) = replay {
+            asset_service::mark_asset_blob(&dir, &mut existing);
             return Ok(existing);
         }
 
@@ -74,8 +75,10 @@ async fn record_or_reuse_staged(
                 return Err(error);
             }
         };
-        if let Some(existing) = existing {
+        if let Some(mut existing) = existing {
             asset_service::discard_staged(&staged);
+            let dir = ws.paths().assets_dir();
+            asset_service::mark_asset_blob(&dir, &mut existing);
             return Ok(existing);
         }
     }

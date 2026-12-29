@@ -75,8 +75,9 @@ pub fn import_asset(
     // must be a valid UUID (never a path component like `../`).
     validate_uuid(&input.id)?;
 
-    // Idempotent replay: return the existing metadata unchanged.
-    if let Some(existing) = load_asset(conn, &input.id)? {
+    // Idempotent replay: return the existing metadata with live blob availability.
+    if let Some(mut existing) = load_asset(conn, &input.id)? {
+        mark_asset_blob(asset_dir, &mut existing);
         return Ok(existing);
     }
 

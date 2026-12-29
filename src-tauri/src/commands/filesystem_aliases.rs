@@ -472,7 +472,7 @@ pub async fn create_file_card(
             mime_type: mime_type.clone(),
             file_name: file_name.clone(),
         };
-        let card = ws
+        let mut card = ws
             .apply(Mutation::CommitFileCard(Box::new(CommitFileCard {
                 input: model,
                 asset,
@@ -482,6 +482,7 @@ pub async fn create_file_card(
             })))
             .await?
             .into_card()?;
+        asset_service::mark_card_blobs(&asset_dir, &mut card);
         match card {
             CardDto::File(file) => Ok(file),
             _ => Err(WorkspaceError::Database(
