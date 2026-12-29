@@ -7,20 +7,21 @@
 > Nothing here is a claim without a run behind it. When status changes, the
 > evidence in the report is refreshed in the same commit.
 
-## 2026-12-29 update (`v0.3.3`, read this first)
+## 2026-12-30 update (`v0.3.4`, read this first)
 
-Current release `0.3.3` (schema **v31**) is aligned across `/Users/bro/Projects/MySpace` (`feat/agent-placement`) and `/Users/bro/Projects/MySpace-group-move` (`feat/group-cross-board-move`), stacking agent placement + canvas/group UX improvements directly onto `0.3.3` before pushing to GitHub. Ready to push, merge via PR into `main`, and tag `v0.3.3`.
+`v0.3.3` is merged into `main` (`7af18d0`, PR `#68`) and tagged `v0.3.3`. Current release **`0.3.4`** (schema **v31**) lives on branch `feat/agent-ui-and-reliability` in `/Users/bro/Projects/MySpace`, delivering UI agent connection configs (`current_exe()`), LAN blob-sync placeholders (`Waiting for file…`), interrupted-drag & concurrent-edit race fixes, and `tauri-action@v1` + worktree cleanup. Ready to push, merge via PR into `main`, and tag `v0.3.4`.
 
-Verified gates (`0.3.3`, 2026-12-29):
-- `npm run check` (`typecheck` + `lint` + `vitest`) — **121 files, 1229 tests passed** (0 lint errors/warnings)
-- `npm run test:e2e` (Playwright, cached Chromium) — **123 passed, 0 failed**
-- `cargo test --offline` — **531 passed, 0 failed, 10 ignored** (scale benchmarks / manual LAN); `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean
-- `tauri build` — `myspace.app` `0.3.3` (`39.94 MiB`) rebuilt and installed to `/Applications/myspace.app`
+Verified gates (`0.3.4`, 2026-12-30):
+- `npm run check` (`typecheck` + `lint` + `vitest`) — **123 files, 1244 tests passed** (0 lint errors/warnings)
+- `npm run test:e2e` (Playwright, cached Chromium) — **124 passed, 0 failed**
+- `cargo test --offline` — **534 passed, 0 failed, 10 ignored** (scale benchmarks / manual LAN); `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean
+- `tauri build` — `myspace.app` `0.3.4` rebuilt, ad-hoc signed, verified with `codesign --verify --deep --strict`, and installed to `/Applications/myspace.app`
 
-Post-P1 capabilities shipped through `0.3.3`:
-- **LAN device sync S1–S3** (ADR-0011): change journal, HLC per-register LWW replay, dominance compaction, forward-compatibility deferral (`pending_changes.reason`), mTLS + mDNS discovery, and SPAKE2 8-digit pairing (`0.3.1`).
+Post-P1 capabilities shipped through `0.3.4`:
+- **LAN device sync S1–S3** (ADR-0011): change journal, HLC per-register LWW replay, dominance compaction, forward-compatibility deferral (`pending_changes.reason`), mTLS + mDNS discovery, SPAKE2 8-digit pairing (`0.3.1`), and **`Waiting for file…` blob-sync placeholders** (`AssetDto.blobAvailable`, automatic transition on `sync-applied`, `0.3.4`).
 - **Device-scoped filesystem shortcut locators** (ADR-0012, migration `0024`).
-- **Built-in MCP server & free-space agent layout** (`myspace --mcp`: `list_boards`, `read_board`, `read_card`, `create_board`, `add_items`, `arrange_cards`, `trash_batch`; ADR-0005 amendment, `docs/agents.md`, `placement.rs` with Canvas Group block support).
+- **Built-in MCP server, free-space agent layout & Connect Agent UI** (`myspace --mcp`: `list_boards`, `read_board`, `read_card`, `create_board`, `add_items`, `arrange_cards`, `trash_batch`; ADR-0005 amendment, `docs/agents.md`, `placement.rs` with Canvas Group block support, and top-bar `Agents` / menu `Connect agent…` dialog generating ready-to-copy configs from `std::env::current_exe()`, `0.3.4`).
+- **Concurrent-edit & gesture reliability (`0.3.4`)**: interrupted group-drag recovery (`pointercancel`, `blur`, `visibilitychange`, Escape), rescue of notes deleted or moved on another device while typing, and non-text `stale_revision` retry + `Conflict copy` note preservation for image captions and link descriptions.
 - **Automatic error reports** (`<data dir>/error-reports/` + `Copy report` action on the banner).
 - **Card connectors with editable inline labels** (`0027_connectors.sql`, double-click & context-menu label editor with Undo/Redo) and **Canvas Groups** with stored membership (`0028_group_cards.sql`, `0029_card_group_id.sql`, ADR-0013).
 - **Group title search & `Cmd/Ctrl+K`** (`0031_search_group_cards.sql`, FTS5 triggers + backfill, header highlight, layout-independent `Cmd/Ctrl+K` shortcut).
