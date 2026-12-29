@@ -11,6 +11,56 @@ function gatewaySpy() {
     createImageCard: vi.fn(async (input) => {
       calls.push({ fn: "createImageCard", args: input });
     }),
+    createEmbedCard: vi.fn(async (input) => {
+      calls.push({ fn: "createEmbedCard", args: input });
+      return {
+        kind: "embed",
+        id: input.id,
+        boardId: input.boardId,
+        frame: input.frame,
+        zIndex: input.zIndex,
+        revision: 1,
+        groupId: null,
+        createdAt: 0,
+        sourceUrl: input.sourceUrl,
+        displayUrl: input.displayUrl,
+        siteName: input.siteName ?? null,
+        title: input.title,
+        provider: input.provider ?? null,
+        descriptionJson: input.descriptionJson,
+        descriptionPlainText: "",
+        descriptionOrigin: input.descriptionOrigin ?? null,
+        faviconAsset: null,
+        previewAsset: null,
+        previewOrigin: input.previewOrigin ?? null,
+        metadataStatus: input.metadataStatus,
+        metadataError: input.metadataError ?? null,
+      };
+    }),
+    cloneFileCard: vi.fn(async (input) => {
+      calls.push({ fn: "cloneFileCard", args: input });
+      return {
+        kind: "file",
+        id: input.id,
+        boardId: input.boardId,
+        frame: input.frame,
+        zIndex: input.zIndex,
+        revision: 1,
+        groupId: null,
+        createdAt: 0,
+        asset: {
+          id: input.assetId,
+          fileName: input.fileName ?? "doc.md",
+          mimeType: input.mimeType,
+          width: null,
+          height: null,
+          sizeBytes: 0,
+          filePath: `${input.assetId}.md`,
+        },
+        previewText: input.previewText,
+        previewAsset: null,
+      };
+    }),
     setNoteColor: vi.fn(async (input) => {
       calls.push({ fn: "setNoteColor", args: input });
     }),
@@ -61,6 +111,39 @@ function gatewaySpy() {
     trashSelection: vi.fn(async (input) => {
       calls.push({ fn: "trashSelection", args: input });
       return "batch-1";
+    }),
+    createGroup: vi.fn(async (input) => {
+      calls.push({ fn: "createGroup", args: input });
+      return {
+        group: {
+          kind: "group",
+          id: input.id,
+          boardId: input.boardId,
+          frame: input.frame,
+          zIndex: input.zIndex,
+          revision: 1,
+          groupId: null,
+          createdAt: 0,
+          title: input.title ?? "",
+          colorToken: input.colorToken ?? "default",
+        },
+        members: (input.memberIds ?? []).map((id: string) => ({ id, revision: 2 })),
+      };
+    }),
+    createConnector: vi.fn(async (input) => {
+      calls.push({ fn: "createConnector", args: input });
+      return {
+        id: input.id,
+        boardId: input.boardId,
+        fromCardId: input.fromCardId,
+        toCardId: input.toCardId,
+        colorToken: input.colorToken ?? "default",
+        arrowEnds: input.arrowEnds ?? "end",
+        label: null,
+        revision: 1,
+        createdAt: 0,
+        updatedAt: 0,
+      };
     }),
     restoreTrashBatch: vi.fn(async (batchId: string) => {
       calls.push({ fn: "restoreTrashBatch", args: batchId });
@@ -257,5 +340,122 @@ describe("PasteCardsCommand", () => {
     await cmd.execute(gateway);
 
     expect(calls).toEqual([{ fn: "restoreTrashBatch", args: "batch-1" }]);
+  });
+
+  it("creates pasted groups after members, creates internal connectors last, and undoes all as one batch", async () => {
+    const { gateway, calls } = gatewaySpy();
+    const groupSpecs: PasteCardSpec[] = [
+      {
+        kind: "note",
+        id: "n-a",
+        boardId: "board-b",
+        frame: noteFrame,
+        zIndex: 1,
+        documentJson: { type: "doc" },
+        plainText: "A",
+        colorToken: "default",
+      },
+      {
+        kind: "note",
+        id: "n-b",
+        boardId: "board-b",
+        frame: { ...noteFrame, x: 320 },
+        zIndex: 2,
+        documentJson: { type: "doc" },
+        plainText: "B",
+        colorToken: "default",
+      },
+      {
+        kind: "group",
+        id: "g-copy",
+        boardId: "board-b",
+        frame: { x: 80, y: 60, width: 520, height: 220 },
+        zIndex: 0,
+        title: "Pack",
+        colorToken: "lavender",
+        memberIds: ["n-a", "n-b"],
+      },
+    ];
+    const cmd = new PasteCardsCommand("paste-group", groupSpecs, [
+      {
+        id: "conn-copy",
+        boardId: "board-b",
+        fromCardId: "n-a",
+        toCardId: "n-b",
+        colorToken: "blue",
+        arrowEnds: "both",
+      },
+    ]);
+
+    const result = await cmd.execute(gateway);
+
+    expect(calls.map((c) => c.fn)).toEqual(["createNote", "createNote", "createGroup", "createConnector"]);
+    expect(result.groups).toHaveLength(1);
+    expect(result.groups[0].members).toEqual([
+      { id: "n-a", revision: 2 },
+      { id: "n-b", revision: 2 },
+    ]);
+    expect(result.connectors).toHaveLength(1);
+
+    await cmd.undo(gateway);
+    const trash = calls.find((c) => c.fn === "trashSelection");
+    expect(trash?.args).toEqual({
+      items: [
+        { id: "n-a", kind: "note" },
+        { id: "n-b", kind: "note" },
+        { id: "g-copy", kind: "group" },
+      ],
+    });
+  });
+
+  it("executes and undoes embed (link) and file card pastes", async () => {
+    const { gateway, calls } = gatewaySpy();
+    const cmd = new PasteCardsCommand("paste-media", [
+      {
+        kind: "embed",
+        id: "e-copy",
+        boardId: "board-b",
+        frame: noteFrame,
+        zIndex: 1,
+        sourceUrl: "https://example.com",
+        displayUrl: "example.com",
+        siteName: "Example",
+        title: "Example",
+        provider: null,
+        descriptionJson: { type: "doc" },
+        descriptionOrigin: "user",
+        previewAssetId: "asset-1",
+        faviconAssetId: null,
+        previewOrigin: "fetched",
+        metadataStatus: "ready",
+        metadataError: null,
+      },
+      {
+        kind: "file",
+        id: "f-copy",
+        boardId: "board-b",
+        frame: imageFrame,
+        zIndex: 2,
+        assetId: "file-1",
+        fileName: "plan.md",
+        mimeType: "text/markdown",
+        previewText: "# Plan",
+        previewAssetId: null,
+      },
+    ]);
+
+    const result = await cmd.execute(gateway);
+    expect(calls.map((c) => c.fn)).toEqual(["createEmbedCard", "cloneFileCard"]);
+    expect(result.embeds).toHaveLength(1);
+    expect(result.files).toHaveLength(1);
+
+    await cmd.undo(gateway);
+    const trash = calls.find((c) => c.fn === "trashSelection");
+    expect(trash?.args).toEqual({
+      items: [
+        { id: "e-copy", kind: "embed" },
+        { id: "f-copy", kind: "file" },
+      ],
+    });
   });
 });

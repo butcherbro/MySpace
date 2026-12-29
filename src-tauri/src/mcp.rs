@@ -13,6 +13,7 @@
 //!   - read_card     (read)  — resolves myspace://card/<id>
 //!   - create_board  (write)
 //!   - add_items     (write) — idempotent batch of notes, links and images
+//!   - arrange_cards (write) — regroups existing cards into tidy blocks
 //!   - trash_batch   (write, destructive) — undoes one add_items batch
 //!
 //! `add_links`, `enrich_links` and `trash_links` from the first slice stay
@@ -31,6 +32,7 @@ use crate::app::{Workspace, WorkspacePaths};
 use crate::domain::errors::WorkspaceError;
 use crate::domain::link_metadata::{enrich_embed_blocking, ReqwestMetadataFetcher};
 use crate::domain::models::{BatchItem, CreateItemBatchInput, CreateLinkBatchInput, LinkBatchItem};
+use crate::repositories::placement::GROUP_COLUMNS;
 use crate::services::workspace_service::{parse_address, WorkspaceService};
 
 /// Newest first; the server answers with the client's version when it is
@@ -55,8 +57,12 @@ Typical flow:
 with the same key returns the original result instead of creating duplicates.
 3. read_board / read_card to read content back. Image assets include absolutePath, a file you \
 can open directly.
+4. arrange_cards to tidy or sort cards already on a board when the user asks: read_board, \
+decide the groups (e.g. by topic), pass them in display order; the app computes positions.
 
-Rules: items keep their order and are stacked below the board's existing cards. Notes are \
+Rules: the app lays the cards out itself: one add_items call becomes one block of rows (up to \
+four cards per row, in the order given) placed in free space next to the board's existing \
+cards, never overlapping them; do not try to position cards. Notes are \
 plain text (line breaks kept, Markdown is not rendered). Links get their preview (title, image) \
 when the user opens the board. Images come from a local file path or a public http(s) URL \
 (PNG, JPEG, GIF, WebP). trash_batch with the batchId from add_items undoes a whole batch \
@@ -265,7 +271,7 @@ fn tools_list() -> Value {
         ),
         tool(
             "add_items",
-            "Add notes, links and images to a board in one batch (one undo unit). Returns batchId and the new card addresses. Retrying with the same idempotencyKey returns the first result and creates nothing.",
+            "Add notes, links and images to a board in one batch (one undo unit). The app lays them out as one block of rows in free space on the board, in the order given. Returns batchId and the new card addresses. Retrying with the same idempotencyKey returns the first result and creates nothing.",
             json!({
                 "board": board_arg,
                 "idempotencyKey": { "type": "string", "description": "unique per logical request, e.g. a UUID; reuse only for retries" },
@@ -305,6 +311,22 @@ fn tools_list() -> Value {
                 }
             }),
             &["board", "idempotencyKey", "items"],
+            json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }),
+        ),
+        tool(
+            "arrange_cards",
+            "Rearrange cards already on a board. Each group (an ordered list of cards) becomes one block of rows in free space; groups are laid out one after another with a wider gap between them. Cards you do not list stay where they are. The app computes all positions. To label a group, add a note with add_items first and list it first in that group.",
+            json!({
+                "board": board_arg,
+                "groups": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "groups of card addresses (myspace://card/<id>) or bare ids, in display order",
+                    "items": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+                },
+                "columns": { "type": "integer", "minimum": 1, "maximum": 8, "description": "max cards per row inside a group; default 4, use 1 for one column per group" }
+            }),
+            &["board", "groups"],
             json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true }),
         ),
         tool(
@@ -387,6 +409,7 @@ fn handle_tool_call(ws: &Workspace, name: &str, args: &Value) -> Result<Value, S
             Ok(json!({ "boardId": board_id, "address": format!("myspace://board/{board_id}") }))
         }
         "add_items" => add_items(ws, args),
+        "arrange_cards" => arrange_cards(ws, args),
         "trash_batch" | "trash_links" => {
             let trash_batch_id =
                 WorkspaceService::trash_link_batch(ws, str_arg(args, "batchId")?).map_err(err)?;
@@ -496,6 +519,41 @@ fn add_items(ws: &Workspace, args: &Value) -> Result<Value, String> {
     )
     .map_err(err)?;
     Ok(batch_result(result))
+}
+
+fn arrange_cards(ws: &Workspace, args: &Value) -> Result<Value, String> {
+    let board_id = address_id(str_arg(args, "board")?, "board")?;
+    let groups = args
+        .get("groups")
+        .and_then(Value::as_array)
+        .filter(|g| !g.is_empty())
+        .ok_or_else(|| "'groups' must be a non-empty array of card lists".to_string())?
+        .iter()
+        .enumerate()
+        .map(|(i, group)| {
+            group
+                .as_array()
+                .filter(|cards| !cards.is_empty())
+                .ok_or_else(|| format!("groups[{i}] must be a non-empty array"))?
+                .iter()
+                .map(|card| {
+                    card.as_str()
+                        .ok_or_else(|| format!("groups[{i}]: card ids must be strings"))
+                        .and_then(|c| address_id(c, "card"))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let columns = match args.get("columns") {
+        None | Some(Value::Null) => GROUP_COLUMNS,
+        Some(v) => v
+            .as_u64()
+            .filter(|c| (1..=8).contains(c))
+            .ok_or_else(|| "'columns' must be an integer from 1 to 8".to_string())?
+            as usize,
+    };
+    let moved = WorkspaceService::arrange_cards(ws, &board_id, &groups, columns).map_err(err)?;
+    Ok(json!({ "moved": moved }))
 }
 
 /// Adds `absolutePath` next to every asset's relative `filePath`, so a local

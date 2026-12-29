@@ -70,7 +70,12 @@ function harness(
     lastCanvasPoint?: { x: number; y: number } | null;
     classifyPath?: (path: string) => Promise<PathClassificationDto>;
     importClipboardImage?: () => Promise<AssetDto>;
-    execute?: () => Promise<{ portals: never[]; shortcuts: never[] }>;
+    execute?: () => Promise<{
+      portals: never[];
+      shortcuts: never[];
+      groups?: unknown[];
+      connectors?: unknown[];
+    }>;
   } = {},
 ) {
   const currentBoard = overrides.board === undefined ? board() : overrides.board;
@@ -340,6 +345,69 @@ describe("usePasteActions", () => {
       });
 
       expect(test.dispatch).toHaveBeenCalledWith({ type: "failed", message: "paste failed" });
+    });
+
+    it("dispatches cardAdded, cardGrouped, and connectorCreated for a pasted group with connectors", async () => {
+      setCardClipboard(
+        [
+          { kind: "group", sourceId: "g1", dx: 0, dy: 0, width: 400, height: 260, title: "Pack", colorToken: "blue" },
+          { kind: "note", sourceId: "n1", groupSourceId: "g1", dx: 20, dy: 50, width: 160, height: 90, documentJson: {}, plainText: "one", colorToken: "default" },
+        ],
+        [{ fromSourceId: "n1", toSourceId: "g1", colorToken: "green", arrowEnds: "end" }],
+      );
+      const createdGroup = {
+        kind: "group" as const,
+        id: "id-0",
+        boardId: "home",
+        frame: { x: 100, y: 120, width: 400, height: 260 },
+        zIndex: 0,
+        revision: 1,
+        groupId: null,
+        createdAt: 0,
+        title: "Pack",
+        colorToken: "blue",
+      };
+      const createdConnector = {
+        id: "id-2",
+        boardId: "home",
+        fromCardId: "id-1",
+        toCardId: "id-0",
+        colorToken: "green",
+        arrowEnds: "end" as const,
+        label: null,
+        revision: 1,
+        createdAt: 0,
+        updatedAt: 0,
+      };
+      const test = harness({
+        lastCanvasPoint: { x: 100, y: 120 },
+        execute: async () => ({
+          portals: [],
+          shortcuts: [],
+          groups: [{ group: createdGroup, members: [{ id: "id-1", revision: 2 }] }],
+          connectors: [createdConnector],
+        }),
+      });
+
+      await act(async () => {
+        test.result.current.handlePasteCards();
+        await Promise.resolve();
+      });
+
+      expect(test.dispatch).toHaveBeenCalledWith({
+        type: "cardAdded",
+        card: createdGroup,
+      });
+      expect(test.dispatch).toHaveBeenCalledWith({
+        type: "cardGrouped",
+        id: "id-1",
+        revision: 2,
+        groupId: "id-0",
+      });
+      expect(test.dispatch).toHaveBeenCalledWith({
+        type: "connectorCreated",
+        connector: createdConnector,
+      });
     });
   });
 

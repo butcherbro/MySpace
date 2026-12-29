@@ -503,7 +503,7 @@ describe("useCardDrop", () => {
         expect.objectContaining({
           targetBoardId: "board-Z",
           leafCards: [n],
-          portals: [{ boardId: "board-A", boardRevision: 3, portalRevision: 9 }],
+          portals: [{ boardId: "board-A", boardRevision: 3, portalRevision: 9, portalCardId: "portal-1" }],
         }),
       );
     });
@@ -742,11 +742,60 @@ describe("useCardDrop", () => {
         expect.objectContaining({
           targetBoardId: "board-B",
           leafCards: [{ id: "n1", revision: 4 }],
-          portals: [{ boardId: "board-A", boardRevision: 2, portalRevision: 5 }],
+          portals: [{ boardId: "board-A", boardRevision: 2, portalRevision: 5, portalCardId: "p1" }],
+        }),
+      );
+      expect(mocks.moveSelectionOntoBoard.mock.calls[0][0]).not.toHaveProperty("groupAnchor");
+      await waitFor(() => expect(commitCrossBoard).toHaveBeenCalledTimes(1));
+      expect(test.navigateTo).toHaveBeenCalledWith("board-B", { tabMode: "sync" });
+    });
+
+    it("sends clamped groupAnchor when dropping a single root group onto a tab", async () => {
+      const commitCrossBoard = vi.fn();
+      const groupSnap = cardSnapshot({ cardId: "g1", kind: "group", revision: 2, groupId: null });
+      const memberSnap = cardSnapshot({ cardId: "n1", kind: "note", revision: 4, groupId: "g1" });
+      const drag: CrossBoardDragState = {
+        cardIds: ["g1", "n1"],
+        sourceBoardId: "home",
+        hoverBoardId: "board-B",
+        pointerBoardId: "board-B",
+        phase: "previewing",
+        pointer: { x: 10, y: 10 },
+        cards: [groupSnap, memberSnap],
+        ghostCard: groupSnap,
+      };
+      const test = harness({
+        takeDragEnd: () =>
+          dragEnd({
+            cardId: "g1",
+            groupIds: ["g1", "n1"],
+            dropTargetBoardId: "board-B",
+            crossBoard: { drag, targetBoardId: "board-B", frame: { x: -30, y: 80, width: 400, height: 240 } },
+            commitCrossBoard,
+          }),
+        moveSelectionOntoBoard: async () => ({
+          operationId: "op",
+          targetBoardId: "board-B",
+          cards: [],
+          boards: [],
+        }),
+      });
+
+      act(() => {
+        test.result.current.handleCardDragEnd();
+      });
+
+      expect(mocks.moveSelectionOntoBoard).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetBoardId: "board-B",
+          groupAnchor: { x: 0, y: 80 },
+          leafCards: [
+            { id: "g1", revision: 2 },
+            { id: "n1", revision: 4 },
+          ],
         }),
       );
       await waitFor(() => expect(commitCrossBoard).toHaveBeenCalledTimes(1));
-      expect(test.navigateTo).toHaveBeenCalledWith("board-B", { tabMode: "sync" });
     });
 
     it("cancels the cross-board drag and dispatches a failure when the group move rejects", async () => {

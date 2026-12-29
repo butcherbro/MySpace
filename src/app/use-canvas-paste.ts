@@ -76,13 +76,18 @@ export function extractPathCandidate(text: string): string | null {
  * bitmap; plain text wins over images because Office apps add a rendered
  * picture next to the real text.
  */
+function hasTypedImage(data: DataTransfer | null): boolean {
+  if (!data) return false;
+  const items = Array.from(data.items ?? []);
+  if (items.some((i) => i.kind === "file" && i.type.startsWith("image/"))) return true;
+  return Array.from(data.files ?? []).some((f) => f.type.startsWith("image/"));
+}
+
 export function isImagePaste(data: DataTransfer | null): boolean {
   if (!data) return false;
   const text = data.getData("text/plain");
   if (text.trim()) return false;
-  const items = Array.from(data.items ?? []);
-  if (items.some((i) => i.kind === "file" && i.type.startsWith("image/"))) return true;
-  if (Array.from(data.files ?? []).some((f) => f.type.startsWith("image/"))) return true;
+  if (hasTypedImage(data)) return true;
   // A file copied in Finder/Explorer can arrive as an untyped "Files" entry.
   return Array.from(data.types ?? []).includes("Files");
 }
@@ -127,7 +132,11 @@ export function useCanvasPaste({ enabled, onPaste, onPasteCards, onPastePath, on
 
       if (onPasteImage && isImagePaste(e.clipboardData)) {
         e.preventDefault();
-        onPasteImage();
+        if (hasTypedImage(e.clipboardData)) {
+          onPasteImage();
+        } else {
+          onPasteImage({ onlyIfPresent: true });
+        }
         return;
       }
 

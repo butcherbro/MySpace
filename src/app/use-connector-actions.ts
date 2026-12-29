@@ -10,6 +10,7 @@ import {
   type ConnectorPatch,
 } from "../commands/connector-commands";
 import { NOTE_COLOR_OPTIONS } from "../cards/note/note-color";
+import { normalizeConnectorLabel } from "../canvas/connector-label";
 import type { ContextMenuAction } from "../components/context-menu/ContextMenu";
 import type { BoardSummary, ConnectorDto } from "../services/workspace-gateway";
 import type { BoardViewAction } from "../state/current-board-store";
@@ -41,9 +42,14 @@ export interface ConnectorActionsController {
   closeConnectorMenu: () => void;
   /** Пункты открытого меню связи (пусто, когда меню закрыто). */
   connectorMenuActions: ContextMenuAction[];
+  /** Id связи, чья подпись сейчас редактируется инлайн. */
+  editingConnectorId: string | null;
   handleConnectorCreate: (e: { fromCardId: string; toCardId: string }) => void;
   handleConnectorSelectionChanged: (e: { ids: string[] }) => void;
   handleConnectorContextMenu: (connectorId: string, x: number, y: number) => void;
+  handleConnectorDoubleClick: (connectorId: string) => void;
+  handleConnectorLabelCommit: (connectorId: string, label: string | null) => void;
+  handleConnectorLabelCancel: () => void;
   /**
    * Delete/Backspace: удаляет выделенные связи, затем отправляет в корзину
    * выделенные карточки (`trashCards`). Связи, касающиеся карточек `cardIds`,
@@ -61,10 +67,16 @@ export interface ConnectorActionsController {
 export function useConnectorActions(deps: ConnectorActionsDeps): ConnectorActionsController {
   const { board, connectors, dispatcher, idGenerator, dispatch, cardWrites } = deps;
   const [connectorMenu, setConnectorMenu] = useState<{ connectorId: string; x: number; y: number } | null>(null);
+  const [rawEditingConnectorId, setEditingConnectorId] = useState<string | null>(null);
   // Ref, не state: Delete, нажатый сразу после клика по связи, приходит в
   // обработчик клавиш, который ещё не пересоздан с новым выделением.
   const selectedIdsRef = useRef<string[]>([]);
   const connectorsRef = useLatestRef(connectors);
+
+  const editingConnectorId =
+    rawEditingConnectorId !== null && connectors.some((c) => c.id === rawEditingConnectorId)
+      ? rawEditingConnectorId
+      : null;
 
   const fail = useCallback((e: unknown) => dispatch({ type: "failed", message: errorMessage(e) }), [dispatch]);
 
@@ -151,9 +163,45 @@ export function useConnectorActions(deps: ConnectorActionsDeps): ConnectorAction
     [dispatcher, idGenerator, cardWrites, fail],
   );
 
+  const handleConnectorDoubleClick = useCallback((connectorId: string) => {
+    setConnectorMenu(null);
+    setEditingConnectorId(connectorId);
+  }, []);
+
+  const handleConnectorLabelCommit = useCallback(
+    (connectorId: string, rawLabel: string | null) => {
+      setEditingConnectorId((prev) => (prev === connectorId ? null : prev));
+      const connector = connectorsRef.current.find((c) => c.id === connectorId);
+      if (!connector) return;
+      const nextLabel = normalizeConnectorLabel(rawLabel);
+      update(connector, { label: nextLabel });
+    },
+    [connectorsRef, update],
+  );
+
+  const handleConnectorLabelCancel = useCallback(() => {
+    setEditingConnectorId(null);
+  }, []);
+
   const menuConnector = connectorMenu ? connectors.find((c) => c.id === connectorMenu.connectorId) : undefined;
   const connectorMenuActions: ContextMenuAction[] = menuConnector
     ? [
+        {
+          id: "edit-label",
+          label: "Edit label…",
+          onSelect: () => setEditingConnectorId(menuConnector.id),
+          section: "label",
+        },
+        ...(menuConnector.label !== null
+          ? [
+              {
+                id: "remove-label",
+                label: "Remove label",
+                onSelect: () => update(menuConnector, { label: null }),
+                section: "label",
+              },
+            ]
+          : []),
         ...NOTE_COLOR_OPTIONS.map((option) => ({
           id: `color-${option.id}`,
           label: CONNECTOR_COLOR_LABELS[option.id],
@@ -200,9 +248,13 @@ export function useConnectorActions(deps: ConnectorActionsDeps): ConnectorAction
     connectorMenu,
     closeConnectorMenu,
     connectorMenuActions,
+    editingConnectorId,
     handleConnectorCreate,
     handleConnectorSelectionChanged,
     handleConnectorContextMenu,
+    handleConnectorDoubleClick,
+    handleConnectorLabelCommit,
+    handleConnectorLabelCancel,
     handleDeleteKey,
   };
 }

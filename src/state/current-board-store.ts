@@ -79,6 +79,8 @@ export type CurrentBoardAction =
   | { type: "cardStored"; id: string; card: CardDto }
   /** A board's cover was set or removed; the backend bumps no revision for it. */
   | { type: "boardCoverChanged"; boardId: string; coverAsset: AssetDto | null }
+  /** A board's color token and/or symbol changed; the backend bumps no revision for it. */
+  | { type: "boardAppearanceChanged"; boardId: string; colorToken: string; symbol: string | null }
   /** A shortcut's device-local state changed (ADR-0012: pointed at a local folder). */
   | { type: "filesystemAliasUpdated"; alias: FilesystemAliasDto }
   | { type: "unsortedCardPlaced"; id: string; revision: number; frame: CardDto["frame"] }
@@ -88,7 +90,7 @@ export type CurrentBoardAction =
   /** Карточка стала членом новой группы (ответ `createGroup`). */
   | { type: "cardGrouped"; id: string; revision: number; groupId: string }
   /** A portal's board was reparented and the portal stayed on the open board. */
-  | { type: "portalMoved"; id: string; revision: number; boardRevision: number; frame: CardDto["frame"] }
+  | { type: "portalMoved"; id: string; revision: number; boardRevision: number; frame: CardDto["frame"]; groupId?: string | null }
   | { type: "noteColorChanged"; id: string; colorToken: string }
   | { type: "cardsRemoved"; ids: string[] }
   | { type: "connectorCreated"; connector: ConnectorDto }
@@ -148,6 +150,7 @@ export type CardChangeAction = Extract<
       | "unsortedCardPlaced"
       | "noteColorChanged"
       | "boardCoverChanged"
+      | "boardAppearanceChanged"
       | "filesystemAliasUpdated"
       | "connectorCreated"
       | "connectorUpdated"
@@ -379,11 +382,35 @@ export function reducer(
       // already holds, however stale the caller's copy of the portal was.
       return {
         ...state,
-        cards: state.cards.map((c) =>
-          c.kind === "board_portal" && c.target.id === action.boardId
-            ? { ...c, target: { ...c.target, coverAsset: action.coverAsset } }
-            : c,
-        ),
+        cards: state.cards.map((c) => {
+          if (c.kind === "board_portal" && c.target.id === action.boardId) {
+            return { ...c, target: { ...c.target, coverAsset: action.coverAsset } };
+          }
+          if (c.kind === "board_shortcut" && c.target?.id === action.boardId) {
+            return { ...c, target: { ...c.target, coverAsset: action.coverAsset } };
+          }
+          return c;
+        }),
+      };
+
+    case "boardAppearanceChanged":
+      return {
+        ...state,
+        cards: state.cards.map((c) => {
+          if (c.kind === "board_portal" && c.target.id === action.boardId) {
+            return {
+              ...c,
+              target: { ...c.target, colorToken: action.colorToken, symbol: action.symbol },
+            };
+          }
+          if (c.kind === "board_shortcut" && c.target?.id === action.boardId) {
+            return {
+              ...c,
+              target: { ...c.target, colorToken: action.colorToken, symbol: action.symbol },
+            };
+          }
+          return c;
+        }),
       };
 
     case "filesystemAliasUpdated": {
@@ -469,6 +496,7 @@ export function reducer(
                 ...c,
                 revision: action.revision,
                 frame: action.frame,
+                groupId: action.groupId === undefined ? c.groupId : action.groupId,
                 target: { ...c.target, boardRevision: action.boardRevision },
               }
             : c,

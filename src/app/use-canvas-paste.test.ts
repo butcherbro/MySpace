@@ -383,4 +383,20 @@ describe("image paste", () => {
     });
     expect(onPasteImage).toHaveBeenCalledWith();
   });
+
+  it("passes onlyIfPresent for an untyped Files paste so non-image Finder items stay silent", () => {
+    const onPaste = vi.fn();
+    const onPasteImage = vi.fn();
+    renderHook(() => useCanvasPaste({ enabled: true, onPaste, onPasteImage }));
+    const event = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(event, "clipboardData", {
+      value: fakeData({ types: ["Files"] }),
+    });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+    expect(onPasteImage).toHaveBeenCalledWith({ onlyIfPresent: true });
+    expect(onPaste).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+  });
 });

@@ -21,6 +21,7 @@ fn sample_input() -> MoveSelectionToBoardInput {
             expected_portal_revision: 7,
         }],
         leaf_placement: SelectionLeafPlacement::Unsorted,
+        group_anchor: None,
     }
 }
 
@@ -156,6 +157,7 @@ fn mixed_selection_input_serializes_with_camel_case_keys() {
             expected_portal_revision: 7,
         }],
         leaf_placement: SelectionLeafPlacement::Unsorted,
+        group_anchor: None,
     };
 
     let json = serde_json::to_value(&input).unwrap();
@@ -185,6 +187,10 @@ fn receipt_round_trips_both_card_and_board_entries() {
             previous_board_id: "home".into(),
             previous_unsorted: false,
             previous_frame: frame(1.0, 2.0),
+            previous_group_id: None,
+            destination_unsorted: true,
+            destination_frame: None,
+            destination_group_id: None,
             before_revision: 3,
             after_revision: 4,
         }],
@@ -194,11 +200,14 @@ fn receipt_round_trips_both_card_and_board_entries() {
             previous_parent_board_id: "home".into(),
             previous_portal_frame: frame(0.0, 0.0),
             destination_portal_frame: frame(40.0, 40.0),
+            previous_portal_group_id: None,
+            destination_portal_group_id: None,
             before_board_revision: 5,
             after_board_revision: 6,
             before_portal_revision: 7,
             after_portal_revision: 8,
         }],
+        connectors: vec![],
     };
 
     let json = serde_json::to_value(&receipt).unwrap();
@@ -283,6 +292,10 @@ fn receipt_encodes_and_decodes_unchanged_for_the_replay_path() {
             previous_board_id: "home".into(),
             previous_unsorted: true,
             previous_frame: frame(5.0, 6.0),
+            previous_group_id: None,
+            destination_unsorted: true,
+            destination_frame: None,
+            destination_group_id: None,
             before_revision: 3,
             after_revision: 4,
         }],
@@ -292,11 +305,14 @@ fn receipt_encodes_and_decodes_unchanged_for_the_replay_path() {
             previous_parent_board_id: "home".into(),
             previous_portal_frame: frame(0.0, 0.0),
             destination_portal_frame: frame(40.0, 40.0),
+            previous_portal_group_id: None,
+            destination_portal_group_id: None,
             before_board_revision: 5,
             after_board_revision: 6,
             before_portal_revision: 7,
             after_portal_revision: 8,
         }],
+        connectors: vec![],
     };
 
     let encoded = encode_receipt(&receipt).unwrap();
@@ -422,6 +438,8 @@ fn expectations_validate_revisions_and_reject_the_destination_board() {
             unsorted: false,
             frame: frame(1.0, 2.0),
             revision: 3,
+            stored_group_id: None,
+            effective_group_id: None,
         }],
         boards: vec![SelectedBoardState {
             board_id: "board-a".into(),
@@ -430,6 +448,8 @@ fn expectations_validate_revisions_and_reject_the_destination_board() {
             portal_card_id: "pa".into(),
             portal_frame: frame(0.0, 0.0),
             portal_revision: 7,
+            portal_stored_group_id: None,
+            portal_effective_group_id: None,
         }],
     };
 
@@ -467,6 +487,8 @@ fn expectations_validate_revisions_and_reject_the_destination_board() {
             portal_card_id: "pb".into(),
             portal_frame: frame(0.0, 0.0),
             portal_revision: 1,
+            portal_stored_group_id: None,
+            portal_effective_group_id: None,
         }],
     };
     match validate_destination_not_selected("board-b", &target_in_selection) {
@@ -555,6 +577,8 @@ fn cycle_validation_rejects_the_own_subtree_and_the_workspace_root() {
             portal_card_id: "none".into(),
             portal_frame: frame(0.0, 0.0),
             portal_revision: 1,
+            portal_stored_group_id: None,
+            portal_effective_group_id: None,
         }],
     };
     match validate_selection_cycle(&conn, "a", &root_state) {
@@ -612,6 +636,7 @@ fn mixed_move(key: &str) -> MoveSelectionToBoardInput {
             expected_portal_revision: 1,
         }],
         leaf_placement: SelectionLeafPlacement::Unsorted,
+        group_anchor: None,
     }
 }
 
@@ -901,6 +926,7 @@ fn every_leaf_kind_moves_into_the_destination_unsorted_panel() {
             }],
             boards: vec![],
             leaf_placement: SelectionLeafPlacement::Unsorted,
+            group_anchor: None,
         };
 
         let receipt = move_selection_to_board(&mut conn, &input)

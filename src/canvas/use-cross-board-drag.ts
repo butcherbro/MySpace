@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { CardDto } from "../services/workspace-gateway";
+import { groupDisplayTitle } from "../cards/group/group-title";
+import { expandMovedCardIds, singleRootGroupId } from "./group-membership";
 import {
   cancelCrossBoardDrag,
   commitCrossBoardDrag,
@@ -157,10 +159,12 @@ export function useCrossBoardDragSession(
   const onDragMove = useCallback(
     (event: { cardId: string; clientX: number; clientY: number }) => {
       lastDraggedCardIdRef.current = event.cardId;
-      // A drag of a card inside a multi-selection moves the whole selection.
+      // A drag of a card inside a multi-selection moves the whole selection;
+      // any group in the selection brings all its transitive members along.
       const selection = selectionRef.current;
-      const groupIds =
+      const rootIds =
         selection.includes(event.cardId) && selection.length > 1 ? selection : [event.cardId];
+      const groupIds = expandMovedCardIds(rootIds, cardsRef.current);
       draggedCardIdsRef.current = groupIds;
 
       // Start a cross-board drag session on the first real move of a card. A
@@ -181,15 +185,26 @@ export function useCrossBoardDragSession(
               label:
                 c.kind === "note"
                   ? c.plainText || "Note"
-                  : c.kind === "filesystem_alias"
-                    ? c.displayName
-                    : c.kind,
+                  : c.kind === "group"
+                    ? groupDisplayTitle(c.title)
+                    : c.kind === "filesystem_alias"
+                      ? c.displayName
+                      : c.kind,
               revision: c.revision,
               boardId: c.boardId,
               frame: { ...c.frame },
+              groupId: c.groupId,
               targetBoardId: c.kind === "board_portal" ? c.target.id : undefined,
               boardRevision: c.kind === "board_portal" ? c.target.boardRevision : undefined,
             }));
+          const rootGroupId = singleRootGroupId(snapshots);
+          if (rootGroupId !== null) {
+            const idx = snapshots.findIndex((s) => s.cardId === rootGroupId);
+            if (idx > 0) {
+              const [root] = snapshots.splice(idx, 1);
+              snapshots.unshift(root);
+            }
+          }
           const created = createCrossBoardDrag(snapshots, card.boardId);
           dragRef.current = created;
           setDrag(created);

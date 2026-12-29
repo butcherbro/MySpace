@@ -391,6 +391,7 @@ fn connect(r: &Replica, board: &str, from: &str, to: &str) -> String {
         to_card_id: to.to_string(),
         color_token: None,
         arrow_ends: None,
+        label: None,
     }));
     id
 }

@@ -28,8 +28,8 @@ grouped results, on-board highlight), the contextual note rail, group and mixed
 moves (now one atomic command, ADR-0007), the Quiet Desk visual shell, board
 tabs, real filesystem shortcuts (folder and file cards), the Unsorted panel, Board
 cover editing, "Copy MySpace Link", Empty Trash with asset garbage collection,
-favicon deduplication, the atomic mixed-selection move, and the stabilization
-plan itself. Board icon and color editing did **not** ship — see backlog 3.
+favicon deduplication, the atomic mixed-selection move, the stabilization
+plan itself, and Board icon and color editing (`0.3.3`).
 
 ## Backlog — user-requested features (not yet scheduled)
 
@@ -69,14 +69,10 @@ architecture pass before sizing; `blocked` = depends on another item.
 
 ### 3. Board icon and color editing (cover is done)
 
-- `later` — Setting and removing a Board **cover** shipped (`setBoardCover` /
-  `removeBoardCover`, wired in `App.tsx`). A Board's **icon and color** are still
-  only derived: the portal renders a deterministic color token and a symbol taken
-  from the title, with no way to choose either.
-- `later` — Keep the action in the portal context rail and the tile context menu,
-  falling back to the color/symbol tile whenever no cover is set.
-- `later` — Clipboard image paste as a cover input belongs to the clipboard slice
-  (`docs/specs/link-card-and-clipboard.md`). Not started.
+- `delivered 2026-12-29` — Setting a Board's fallback **color token** (`terracotta`,
+  `moss`, `sky`, `sand`, `ink`) and custom **symbol/icon** (or `Auto` title initial)
+  shipped in `0.3.3` via `set_board_appearance` and `Color & Icon…` (`BoardAppearancePopover`)
+  in the context menu of Board Portals and live Board Shortcuts, alongside existing image covers.
 
 ### 4. Card connections (arrows between cards)
 
@@ -509,8 +505,9 @@ P2 / platform:
 - [ ] Ручная проверка на живом приложении: paste пути папки, диалог «Add Folder
       Shortcut…», `.md` под CSP, вставка из Telegram, ярлыки досок (каскад/restore),
       дубликат доски.
-- [ ] Переписать `tasks/current-state.md` под `main`/`acf2b57` (сейчас описывает
-      ветку `codex/v1-stabilization` от 13.09).
+- [x] (обновлено 2026-12-23 под `v0.3.3` / `feat/group-cross-board-move`)
+      Переписать `tasks/current-state.md` под актуальное состояние (раньше
+      описывал ветку `codex/v1-stabilization` от 13.09).
 - [ ] Пройти `docs/testing/v1-acceptance-runbook.md` целиком.
 - [x] (снято 2026-10-01: репозиторий `butcherbro/MySpace` сделан публичным, история
       проверена на секреты; приватный remote не нужен)
@@ -604,9 +601,14 @@ P2 / platform:
       карточками (меньшая вложенная группа выше внешней), «Group» / «Ungroup»
       в контекстном меню и Cmd+G / Cmd+Shift+G, переименование по двойному
       клику на плашку, ресайз за правый нижний угол. `Frame::MAX_WIDTH`
-      поднят до 8000 для всех kinds. Ограничения v1: авто-расширение,
-      плавающая панель, копирование групп, перенос группы на другую доску
-      перетаскиванием, меню холста внутри рамки — нет; см. ADR-0013.
+      поднят до 8000 для всех kinds. Перенос группы целиком на другую доску
+      (портал, крошки, вкладка) вместе с членами, вложенными подгруппами,
+      порталами-членами и внутренними стрелками сделан 2026-12-23 (ADR-0013,
+      «Revision 2026-12-23»). Копирование/вставка группы (`Cmd+C` / `Cmd+V` и
+      меню «Copy») вместе с членами, подгруппами и внутренними стрелками
+      сделаны 2026-12-23 (ADR-0013, «Revision 2026-12-23: copy & paste of
+      groups»). Ограничения v1: авто-расширение,
+      плавающая панель, меню холста внутри рамки — нет; см. ADR-0013.
       Follow-up из ревью 2026-10-28 (не сделано): (а) если React Flow прерывает
       жест без `onNodeDragStop` (узел удалён во время drag, мультитач, потерянный
       pointerup в WKWebView), `groupDragRef` не очищается и члены остаются
@@ -888,10 +890,48 @@ M3 Max, release-сборка, код `main` (f443eb4). В норме: снапш
       `handleFinalize`) не проверяет `editingRef`: `flushAllDrafts("finalize")` при смене доски
       зовёт её у каждой смонтированной заметки, N раз `editingStopped` + фокус холста.
       Сейчас безвредно (идемпотентно), но стоит пропускать по той же проверке.
-- [ ] Поля, меняющиеся без роста ревизии и не входящие в `canvasNodeInputsEqual`:
+- [x] (закрыто 2026-12-29: `targetBoardId`, `portalTitle`, `portalCoverAssetId`, `portalColorToken`
+      и `portalSymbol` заполняются в `App.tsx` и для `board_portal`, и для живых `board_shortcut`,
+      и входят в `canvasNodeInputsEqual`)
+      Поля, меняющиеся без роста ревизии и не входящие в `canvasNodeInputsEqual`:
       `portal.target.colorToken` (рисуется в `BoardPortalCard.tsx`, меняется только снапшотом
       с другого устройства) и поля цели у `board_shortcut` (`App.tsx` заполняет `targetBoardId` /
       `portalTitle` только для `board_portal`). Проверить, читает ли рендер ярлыка их live.
 - [ ] Задержка finalize в живом Tauri не измерена; в mock-пробе при 15–150 мс терялись
       1–6 символов до фикса гонки.
+
+## План дальнейших работ — приоритетный порядок (2026-12-23)
+
+Каноническая точка входа для продолжения работы (см. также `.continue-here.md` и `tasks/current-state.md`).
+
+### 0. Пуш и релиз `v0.3.3` в GitHub
+- [ ] Из обычного Terminal запушить ветку `/Users/bro/Projects/MySpace-group-move` (`feat/group-cross-board-move`), открыть и влить PR в `main`:
+  ```zsh
+  cd /Users/bro/Projects/MySpace-group-move && git push -u origin feat/group-cross-board-move
+  ```
+- [ ] На `main` поставить и запушить тег `v0.3.3`, чтобы GitHub Actions собрал macOS Apple Silicon / Intel + Windows и опубликовал `latest.json`:
+  ```zsh
+  git checkout main && git pull && git tag v0.3.3 && git push origin v0.3.3
+  ```
+
+### 1. Завершить `feat/agent-placement` (`/Users/bro/Projects/MySpace`)
+- [x] (закрыто 2026-12-29 в `1f0f745`, включено в единый релиз `0.3.3`) Свободная сеточная раскладка `placement.rs` для `add_items` / `create_board` (с фильтром `unsorted = 0`) и MCP-инструмент `arrange_cards` с поддержкой рамок `group` и их транзитивных членов.
+
+### 2. Быстрые продуктовые улучшения холста и групп
+- [x] **2.1 Поиск по названиям групп (`Cmd+K`)** (закрыто 2026-12-29 в `45adae4`) — миграция `0031_search_group_cards.sql`, `GroupHandler::search_rows`, подсветка заголовка группы и глобальный хоткей `Cmd/Ctrl+K`.
+- [x] **2.2 `Cmd+C` / `Cmd+V` для карточек-ссылок (`embed`) и файлов (`file`)** (закрыто 2026-12-29 в `338ef99`) — команды `create_embed_card` и `clone_file_card`, копирование и вставка по отдельности и внутри групп с атомарным `Undo`.
+- [x] **2.3 Бросок карточек и групп на ярлыки досок (`board_shortcut`)** (закрыто 2026-12-29 в `eca0ecd`) — перенос карточек, выделений и групп в целевую доску через живые `board_shortcut` с подсветкой при наведении.
+- [x] **2.4 Цвет и символ/иконка портала доски** (закрыто 2026-12-29 в `49a8c74`) — `set_board_appearance`, `SetBoardAppearanceCommand` и поповер `Color & Icon…` из контекстного меню порталов и ярлыков досок.
+- [x] **2.5 Редактирование подписей на стрелках (`connectors.label`)** (закрыто 2026-12-29 в `eae9c62`) — инлайн-редактор по двойному клику на стрелку или её подпись + пункты контекстного меню связи с `Undo/Redo`.
+
+### 3. Агенты и удалённый Inbox
+- [ ] **3.1 Кнопка «Подключить агента» в UI** — показывать и копировать готовый MCP-конфиг с реальным путём `current_exe()`.
+- [ ] **3.2 Проверка `myspace.exe --mcp` на живой Windows release-сборке** (шаг 4 из `docs/agents.md`).
+- [ ] **3.3 ADR + сетевой «Входящие» (Inbox)** для облачных агентов и серверного Telegram-бота.
+
+### 4. Надёжность, безопасность и уборка
+- [ ] **4.1 Состояние «Ожидание файла…»** для картинок/файлов, чей блоб ещё докачивается по LAN, вместо битого изображения.
+- [ ] **4.2 Полировка редких гонок:** очистка `groupDragRef` на `pointercancel`/blur; сохранение текста заметки, удалённой на другом устройстве во время набора; conflict-copy для подписей картинок и описаний ссылок.
+- [ ] **4.3 Приватный ключ устройства в OS Keychain / DPAPI** вместо хранения в SQLite `local_meta`.
+- [ ] **4.4 Обновление `tauri-action 0 → 1` (PR #4)** и удаление старых уже влитых worktree (`MySpace-connectors`, `MySpace-sync-compat`).
 

@@ -11,7 +11,7 @@ pub use crate::domain::board_service;
 use crate::domain::errors::WorkspaceError;
 use crate::domain::models::{
     BoardSnapshot, BoardSummary, CreateChildBoardInput, DuplicateBoardInput, DuplicateBoardReceipt,
-    MoveBoardInput, UpdateViewportInput, ViewportReceipt,
+    MoveBoardInput, SetBoardAppearanceInput, UpdateViewportInput, ViewportReceipt,
 };
 use crate::domain::mutation::Mutation;
 use crate::repositories::boards as boards_repository;
@@ -163,6 +163,21 @@ pub async fn remove_board_cover(
         })
         .await?
         .into_unit()
+    })
+    .await
+}
+
+/// Updates a Board's fallback color token and/or custom symbol/icon.
+#[tauri::command]
+pub async fn set_board_appearance(
+    ws: State<'_, Workspace>,
+    input: SetBoardAppearanceInput,
+) -> Result<(), WorkspaceError> {
+    let ws = ws.inner().clone();
+    instrument_async("set_board_appearance", async move {
+        ws.apply(Mutation::SetBoardAppearance(input))
+            .await?
+            .into_unit()
     })
     .await
 }

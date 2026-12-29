@@ -17,8 +17,8 @@
 // top-left) so paste can re-place the whole group under the cursor while
 // preserving their layout.
 
-import type { AssetDto, Frame } from "../services/workspace-gateway";
-import type { PasteCardSpec } from "../commands/paste-commands";
+import type { AssetDto, ConnectorArrowEnds, Frame, LinkMetadataStatus } from "../services/workspace-gateway";
+import type { PasteCardSpec, PasteConnectorSpec } from "../commands/paste-commands";
 
 /**
  * A copied Board Portal (todo.md №16). Unlike a note/image, there is no
@@ -28,6 +28,8 @@ import type { PasteCardSpec } from "../commands/paste-commands";
  */
 export interface CopiedBoardCard {
   kind: "board";
+  sourceId?: string;
+  groupSourceId?: string | null;
   dx: number;
   dy: number;
   width: number;
@@ -37,6 +39,8 @@ export interface CopiedBoardCard {
 
 export interface CopiedNoteCard {
   kind: "note";
+  sourceId?: string;
+  groupSourceId?: string | null;
   dx: number;
   dy: number;
   width: number;
@@ -48,6 +52,8 @@ export interface CopiedNoteCard {
 
 export interface CopiedImageCard {
   kind: "image";
+  sourceId?: string;
+  groupSourceId?: string | null;
   dx: number;
   dy: number;
   width: number;
@@ -58,6 +64,41 @@ export interface CopiedImageCard {
   captionPlainText: string;
 }
 
+export interface CopiedEmbedCard {
+  kind: "embed";
+  sourceId?: string;
+  groupSourceId?: string | null;
+  dx: number;
+  dy: number;
+  width: number;
+  height: number;
+  sourceUrl: string;
+  displayUrl: string;
+  siteName: string | null;
+  title: string;
+  provider: string | null;
+  descriptionJson: unknown;
+  descriptionOrigin: "user" | "site" | null;
+  previewAsset: AssetDto | null;
+  faviconAsset: AssetDto | null;
+  previewOrigin: "fetched" | "custom" | null;
+  metadataStatus: LinkMetadataStatus;
+  metadataError: string | null;
+}
+
+export interface CopiedFileCard {
+  kind: "file";
+  sourceId?: string;
+  groupSourceId?: string | null;
+  dx: number;
+  dy: number;
+  width: number;
+  height: number;
+  asset: AssetDto;
+  previewText: string;
+  previewAsset: AssetDto | null;
+}
+
 /**
  * A copied board shortcut (todo.md №17): pasting it creates a new shortcut
  * pointing at the SAME target board — never the source shortcut's own id, and
@@ -66,6 +107,8 @@ export interface CopiedImageCard {
  */
 export interface CopiedShortcutCard {
   kind: "shortcut";
+  sourceId?: string;
+  groupSourceId?: string | null;
   dx: number;
   dy: number;
   width: number;
@@ -73,22 +116,253 @@ export interface CopiedShortcutCard {
   targetBoardId: string;
 }
 
-export type CopiedCard = CopiedNoteCard | CopiedImageCard | CopiedBoardCard | CopiedShortcutCard;
+/**
+ * A copied canvas group frame (ADR-0013). Its transitive members and nested
+ * subgroups are copied alongside it with `groupSourceId` pointing here so paste
+ * rebuilds the hierarchy bottom-up with fresh ids.
+ */
+export interface CopiedGroupCard {
+  kind: "group";
+  sourceId?: string;
+  groupSourceId?: string | null;
+  dx: number;
+  dy: number;
+  width: number;
+  height: number;
+  title: string;
+  colorToken: string;
+}
 
-let buffer: CopiedCard[] | null = null;
+/** A live connector whose endpoints were both included in the copied selection. */
+export interface CopiedConnector {
+  fromSourceId: string;
+  toSourceId: string;
+  colorToken: string;
+  arrowEnds: ConnectorArrowEnds;
+  label?: string | null;
+}
 
-/** Replaces the buffer. An empty array clears it (nothing worth pasting). */
-export function setCardClipboard(cards: CopiedCard[]): void {
-  buffer = cards.length > 0 ? cards : null;
+export type CopiedCard =
+  | CopiedNoteCard
+  | CopiedImageCard
+  | CopiedEmbedCard
+  | CopiedFileCard
+  | CopiedBoardCard
+  | CopiedShortcutCard
+  | CopiedGroupCard;
+
+interface CardClipboardPayload {
+  cards: CopiedCard[];
+  connectors: CopiedConnector[];
+}
+
+let buffer: CardClipboardPayload | null = null;
+
+/** Replaces the buffer. An empty card array clears it (nothing worth pasting). */
+export function setCardClipboard(cards: CopiedCard[], connectors: CopiedConnector[] = []): void {
+  buffer = cards.length > 0 ? { cards, connectors } : null;
 }
 
 export function readCardClipboard(): CopiedCard[] | null {
-  return buffer;
+  return buffer?.cards ?? null;
+}
+
+export function readCardClipboardConnectors(): CopiedConnector[] {
+  return buffer?.connectors ?? [];
 }
 
 /** Test-only: reset module state between specs. */
 export function clearCardClipboard(): void {
   buffer = null;
+}
+
+/**
+ * Builds the full paste plan (card specs ordered leaves-first, groups bottom-up,
+ * plus remapped internal connectors).
+ */
+export function buildPastePlan(
+  copied: CopiedCard[],
+  connectors: CopiedConnector[],
+  cursor: { x: number; y: number },
+  boardId: string,
+  baseZIndex: number,
+  nextId: () => string,
+): { specs: PasteCardSpec[]; connectors: PasteConnectorSpec[] } {
+  const originX = Math.max(0, cursor.x);
+  const originY = Math.max(0, cursor.y);
+  const sourceToNewId = new Map<string, string>();
+  const entries = copied.map((card, originalIndex) => {
+    const id = nextId();
+    const newBoardId = card.kind === "board" ? nextId() : undefined;
+    if (card.sourceId) sourceToNewId.set(card.sourceId, id);
+    return { card, originalIndex, id, newBoardId };
+  });
+
+  const copiedGroupIds = new Set<string>();
+  for (const entry of entries) {
+    if (entry.card.kind === "group" && entry.card.sourceId) {
+      copiedGroupIds.add(entry.card.sourceId);
+    }
+  }
+
+  const membersByGroupSourceId = new Map<string, string[]>();
+  for (const entry of entries) {
+    const parentSourceId = entry.card.groupSourceId;
+    if (parentSourceId && copiedGroupIds.has(parentSourceId)) {
+      const members = membersByGroupSourceId.get(parentSourceId) ?? [];
+      members.push(entry.id);
+      membersByGroupSourceId.set(parentSourceId, members);
+    }
+  }
+
+  const specs: PasteCardSpec[] = [];
+  for (const entry of entries) {
+    const c = entry.card;
+    if (c.kind === "group") continue;
+    const frame: Frame = {
+      x: originX + c.dx,
+      y: originY + c.dy,
+      width: c.width,
+      height: c.height,
+    };
+    const zIndex = baseZIndex + entry.originalIndex;
+    if (c.kind === "note") {
+      specs.push({
+        kind: "note",
+        id: entry.id,
+        boardId,
+        frame,
+        zIndex,
+        documentJson: c.documentJson,
+        plainText: c.plainText,
+        colorToken: c.colorToken,
+      });
+    } else if (c.kind === "image") {
+      specs.push({
+        kind: "image",
+        id: entry.id,
+        boardId,
+        frame,
+        zIndex,
+        assetId: c.asset.id,
+        captionJson: c.captionJson,
+        captionPlainText: c.captionPlainText,
+      });
+    } else if (c.kind === "embed") {
+      specs.push({
+        kind: "embed",
+        id: entry.id,
+        boardId,
+        frame,
+        zIndex,
+        sourceUrl: c.sourceUrl,
+        displayUrl: c.displayUrl,
+        siteName: c.siteName,
+        title: c.title,
+        provider: c.provider,
+        descriptionJson: c.descriptionJson,
+        descriptionOrigin: c.descriptionOrigin,
+        previewAssetId: c.previewAsset?.id ?? null,
+        faviconAssetId: c.faviconAsset?.id ?? null,
+        previewOrigin: c.previewOrigin,
+        metadataStatus: c.metadataStatus,
+        metadataError: c.metadataError,
+      });
+    } else if (c.kind === "file") {
+      specs.push({
+        kind: "file",
+        id: entry.id,
+        boardId,
+        frame,
+        zIndex,
+        assetId: c.asset.id,
+        fileName: c.asset.fileName,
+        mimeType: c.asset.mimeType,
+        previewText: c.previewText,
+        previewAssetId: c.previewAsset?.id ?? null,
+      });
+    } else if (c.kind === "shortcut") {
+      specs.push({
+        kind: "shortcut",
+        id: entry.id,
+        boardId,
+        frame,
+        zIndex,
+        targetBoardId: c.targetBoardId,
+      });
+    } else {
+      specs.push({
+        kind: "board",
+        id: entry.id,
+        boardId,
+        frame,
+        zIndex,
+        sourceBoardId: c.sourceBoardId,
+        newBoardId: entry.newBoardId!,
+      });
+    }
+  }
+
+  const groupEntries = entries.filter(
+    (entry): entry is typeof entry & { card: CopiedGroupCard } => entry.card.kind === "group",
+  );
+  const childrenByParentSource = new Map<string, typeof groupEntries>();
+  for (const entry of groupEntries) {
+    const parent = entry.card.groupSourceId;
+    if (parent && copiedGroupIds.has(parent)) {
+      const list = childrenByParentSource.get(parent) ?? [];
+      list.push(entry);
+      childrenByParentSource.set(parent, list);
+    }
+  }
+  const visited = new Set<number>();
+  const visiting = new Set<number>();
+  const visitGroup = (entry: (typeof groupEntries)[number]) => {
+    if (visited.has(entry.originalIndex) || visiting.has(entry.originalIndex)) return;
+    visiting.add(entry.originalIndex);
+    if (entry.card.sourceId) {
+      for (const child of childrenByParentSource.get(entry.card.sourceId) ?? []) {
+        visitGroup(child);
+      }
+    }
+    visiting.delete(entry.originalIndex);
+    visited.add(entry.originalIndex);
+    const c = entry.card;
+    specs.push({
+      kind: "group",
+      id: entry.id,
+      boardId,
+      frame: {
+        x: originX + c.dx,
+        y: originY + c.dy,
+        width: c.width,
+        height: c.height,
+      },
+      zIndex: 0,
+      title: c.title,
+      colorToken: c.colorToken,
+      memberIds: (c.sourceId ? membersByGroupSourceId.get(c.sourceId) : undefined) ?? [],
+    });
+  };
+  for (const entry of groupEntries) visitGroup(entry);
+
+  const connectorSpecs: PasteConnectorSpec[] = [];
+  for (const conn of connectors) {
+    const fromCardId = sourceToNewId.get(conn.fromSourceId);
+    const toCardId = sourceToNewId.get(conn.toSourceId);
+    if (!fromCardId || !toCardId || fromCardId === toCardId) continue;
+    connectorSpecs.push({
+      id: nextId(),
+      boardId,
+      fromCardId,
+      toCardId,
+      colorToken: conn.colorToken,
+      arrowEnds: conn.arrowEnds,
+      ...(conn.label !== undefined && conn.label !== null ? { label: conn.label } : {}),
+    });
+  }
+
+  return { specs, connectors: connectorSpecs };
 }
 
 /**
@@ -104,57 +378,5 @@ export function buildPasteSpecs(
   baseZIndex: number,
   nextId: () => string,
 ): PasteCardSpec[] {
-  return copied.map((c, index) => {
-    const frame: Frame = {
-      x: cursor.x + c.dx,
-      y: cursor.y + c.dy,
-      width: c.width,
-      height: c.height,
-    };
-    const id = nextId();
-    const zIndex = baseZIndex + index;
-    if (c.kind === "note") {
-      return {
-        kind: "note" as const,
-        id,
-        boardId,
-        frame,
-        zIndex,
-        documentJson: c.documentJson,
-        plainText: c.plainText,
-        colorToken: c.colorToken,
-      };
-    }
-    if (c.kind === "image") {
-      return {
-        kind: "image" as const,
-        id,
-        boardId,
-        frame,
-        zIndex,
-        assetId: c.asset.id,
-        captionJson: c.captionJson,
-        captionPlainText: c.captionPlainText,
-      };
-    }
-    if (c.kind === "shortcut") {
-      return {
-        kind: "shortcut" as const,
-        id,
-        boardId,
-        frame,
-        zIndex,
-        targetBoardId: c.targetBoardId,
-      };
-    }
-    return {
-      kind: "board" as const,
-      id,
-      boardId,
-      frame,
-      zIndex,
-      sourceBoardId: c.sourceBoardId,
-      newBoardId: nextId(),
-    };
-  });
+  return buildPastePlan(copied, [], cursor, boardId, baseZIndex, nextId).specs;
 }

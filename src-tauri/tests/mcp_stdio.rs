@@ -132,6 +132,7 @@ fn lists_only_the_current_tools() {
             "read_card",
             "create_board",
             "add_items",
+            "arrange_cards",
             "trash_batch"
         ]
     );
@@ -195,17 +196,36 @@ fn agent_creates_a_board_and_fills_it_with_notes_links_and_images() {
     let stored = PathBuf::from(image["asset"]["absolutePath"].as_str().unwrap());
     assert!(stored.is_file(), "a local agent can open the image");
 
-    // Items keep their order, stacked without overlap.
-    let ys: Vec<f64> = first["cardIds"]
+    // Items keep reading order (rows top to bottom, left to right) and lie
+    // side by side without overlap.
+    let frames: Vec<[f64; 4]> = first["cardIds"]
         .as_array()
         .unwrap()
         .iter()
         .map(|id| {
-            let card = cards.iter().find(|c| c["id"] == *id).unwrap();
-            card["frame"]["y"].as_f64().unwrap()
+            let f = &cards.iter().find(|c| c["id"] == *id).unwrap()["frame"];
+            ["x", "y", "width", "height"].map(|k| f[k].as_f64().unwrap())
         })
         .collect();
-    assert!(ys.windows(2).all(|w| w[0] < w[1]), "{ys:?}");
+    assert!(
+        frames
+            .windows(2)
+            .all(|w| w[0][1] < w[1][1] || (w[0][1] == w[1][1] && w[0][0] < w[1][0])),
+        "{frames:?}"
+    );
+    assert!(
+        frames.iter().any(|f| f[0] > 40.0),
+        "not one column: {frames:?}"
+    );
+    for (i, a) in frames.iter().enumerate() {
+        for b in &frames[i + 1..] {
+            let apart = a[0] + a[2] <= b[0]
+                || b[0] + b[2] <= a[0]
+                || a[1] + a[3] <= b[1]
+                || b[1] + b[3] <= a[1];
+            assert!(apart, "{a:?} overlaps {b:?}");
+        }
+    }
 
     let card = server
         .call("read_card", json!({ "card": first["cardAddresses"][0] }))
@@ -271,4 +291,67 @@ fn a_missing_workspace_fails_fast_without_creating_one() {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty(), "stdout is the protocol channel");
     assert!(String::from_utf8_lossy(&output.stderr).contains("Start the MySpace app once"));
+}
+
+#[test]
+fn arrange_cards_regroups_cards_into_blocks() {
+    let dir = app_workspace("arrange");
+    let mut server = Server::start(&dir);
+    let board = server
+        .call("create_board", json!({ "title": "Sort me" }))
+        .unwrap()["address"]
+        .clone();
+    let added = server
+        .call(
+            "add_items",
+            json!({
+                "board": board,
+                "idempotencyKey": "arrange-1",
+                "items": [
+                    { "kind": "note", "text": "a" },
+                    { "kind": "note", "text": "b" },
+                    { "kind": "note", "text": "c" }
+                ]
+            }),
+        )
+        .unwrap();
+    let ids: Vec<Value> = added["cardAddresses"].as_array().unwrap().clone();
+
+    let result = server
+        .call(
+            "arrange_cards",
+            json!({ "board": board, "groups": [[ids[2], ids[0]], [ids[1]]], "columns": 1 }),
+        )
+        .unwrap();
+    assert_eq!(result["moved"], 3);
+
+    let after = server
+        .call("read_board", json!({ "board": board }))
+        .unwrap();
+    let frame = |address: &Value| {
+        let id = address
+            .as_str()
+            .unwrap()
+            .trim_start_matches("myspace://card/");
+        let card = cards_of(&after)
+            .into_iter()
+            .find(|c| c["id"] == id)
+            .unwrap();
+        (
+            card["frame"]["x"].as_f64().unwrap(),
+            card["frame"]["y"].as_f64().unwrap(),
+        )
+    };
+    let (c, a, b) = (frame(&ids[2]), frame(&ids[0]), frame(&ids[1]));
+    assert_eq!(c.0, a.0, "first group is one column");
+    assert!(c.1 < a.1, "in the given order");
+    assert!(b.0 > c.0 + 240.0 + 24.0, "second group sits apart: {b:?}");
+
+    let error = server
+        .call(
+            "arrange_cards",
+            json!({ "board": board, "groups": [["myspace://card/nope"]] }),
+        )
+        .unwrap_err();
+    assert!(error.contains("not on this board"), "{error}");
 }

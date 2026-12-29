@@ -313,6 +313,7 @@ fn populate(a: &Replica) -> Fixture {
         to_card_id: image.clone(),
         color_token: Some("blue".into()),
         arrow_ends: None,
+        label: None,
     }));
     Fixture {
         board,
@@ -1899,4 +1900,123 @@ fn a_restored_asset_skips_a_newer_forged_row() {
         .scalar("SELECT file_path FROM assets WHERE id = ?1", &asset)
         .unwrap();
     assert_eq!(stored, file_path);
+}
+
+#[test]
+fn moving_a_group_and_its_internal_connector_syncs_to_a_peer() {
+    use myspace_lib::domain::models::{
+        CreateChildBoardInput, MoveSelectionCard, MoveSelectionToBoardInput, SelectionLeafPlacement,
+    };
+
+    let (a, b) = (Replica::new("grp-move-a"), Replica::new("grp-move-b"));
+    let home = a.home();
+    let dest = new_id();
+    let n1 = new_id();
+    let n2 = new_id();
+    let g = new_id();
+    let conn_id = new_id();
+
+    a.apply(Mutation::CreateChildBoard(CreateChildBoardInput {
+        parent_board_id: home.clone(),
+        board_id: dest.clone(),
+        portal_card_id: new_id(),
+        frame: Frame {
+            x: 800.0,
+            y: 40.0,
+            width: 120.0,
+            height: 112.0,
+        },
+        title: "Dest".into(),
+    }));
+    for (id, x) in [(&n1, 100.0), (&n2, 400.0)] {
+        a.apply(Mutation::CreateNote(CreateNoteInput {
+            id: id.clone(),
+            board_id: home.clone(),
+            frame: Frame {
+                x,
+                y: 120.0,
+                width: 200.0,
+                height: 80.0,
+            },
+            z_index: 0,
+            document_json: plain_text_to_document("hi"),
+        }));
+    }
+    a.apply(Mutation::CreateGroup(CreateGroupInput {
+        id: g.clone(),
+        board_id: home.clone(),
+        frame: Frame {
+            x: 60.0,
+            y: 80.0,
+            width: 600.0,
+            height: 240.0,
+        },
+        z_index: 0,
+        title: Some("Pack".into()),
+        color_token: Some("blue".into()),
+        member_ids: vec![n1.clone(), n2.clone()],
+        group_id: None,
+    }));
+    a.apply(Mutation::CreateConnector(CreateConnectorInput {
+        id: conn_id.clone(),
+        board_id: home.clone(),
+        from_card_id: n1.clone(),
+        to_card_id: n2.clone(),
+        color_token: None,
+        arrow_ends: None,
+        label: None,
+    }));
+
+    // Initial sync to peer B.
+    let initial = a.export_for(&b);
+    let report = b.apply_rows(initial);
+    assert_eq!(report.pending, 0, "{report:?}");
+    assert_eq!(report.rejected, 0, "{report:?}");
+
+    // Move group + members to dest on A.
+    let cards = [&g, &n1, &n2]
+        .into_iter()
+        .map(|id| MoveSelectionCard {
+            id: id.clone(),
+            expected_revision: a.revision(id),
+        })
+        .collect();
+    a.apply(Mutation::MoveSelectionToBoard(MoveSelectionToBoardInput {
+        idempotency_key: new_id(),
+        target_board_id: dest.clone(),
+        cards,
+        boards: vec![],
+        leaf_placement: SelectionLeafPlacement::Unsorted,
+        group_anchor: None,
+    }));
+
+    let delta = a.export_for(&b);
+    let report = b.apply_rows(delta);
+    assert_eq!(report.pending, 0, "{report:?}");
+    assert_eq!(report.rejected, 0, "{report:?}");
+
+    assert_eq!(
+        b.scalar::<String>("SELECT board_id FROM cards WHERE id = ?1", &g)
+            .as_deref(),
+        Some(dest.as_str())
+    );
+    assert_eq!(
+        b.scalar::<i64>("SELECT unsorted FROM cards WHERE id = ?1", &g),
+        Some(0)
+    );
+    assert_eq!(
+        b.scalar::<String>("SELECT board_id FROM cards WHERE id = ?1", &n1)
+            .as_deref(),
+        Some(dest.as_str())
+    );
+    assert_eq!(
+        b.scalar::<String>("SELECT group_id FROM cards WHERE id = ?1", &n1)
+            .as_deref(),
+        Some(g.as_str())
+    );
+    assert_eq!(
+        b.scalar::<String>("SELECT board_id FROM connectors WHERE id = ?1", &conn_id)
+            .as_deref(),
+        Some(dest.as_str())
+    );
 }

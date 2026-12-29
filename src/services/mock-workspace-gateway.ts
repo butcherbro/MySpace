@@ -10,6 +10,7 @@ import type {
   CardDto,
   CardReceipt,
   CardsReceipt,
+  CloneFileCardInput,
   ConnectorArrowEnds,
   ConnectorDto,
   ConvertNoteToEmbedInput,
@@ -17,6 +18,7 @@ import type {
   CreateBoardShortcutInput,
   CreateChildBoardInput,
   CreateConnectorInput,
+  CreateEmbedCardInput,
   CreateGroupInput,
   GroupCardDto,
   GroupCreatedReceipt,
@@ -50,6 +52,7 @@ import type {
   ReorderQuickBoardsInput,
   SaveViewportInput,
   SearchResultDto,
+  SetBoardAppearanceInput,
   SetBoardCoverInput,
   SetNoteColorInput,
   StartupFailure,
@@ -77,6 +80,8 @@ import { documentToPlainText, plainTextToDocument } from "../editor/document-cod
 import { fileNameFromPath } from "./platform-path";
 import { NOTE_COLOR_OPTIONS } from "../cards/note/note-color";
 import { GROUP_TITLE_MAX_CHARS } from "../cards/group/group-title";
+import { BOARD_COLOR_TOKENS, BOARD_SYMBOL_MAX_CHARS } from "../boards/board-appearance";
+import { CONNECTOR_LABEL_MAX_CHARS, normalizeConnectorLabel } from "../canvas/connector-label";
 
 /**
  * The rejection the Tauri gateway passes on for Rust's
@@ -535,6 +540,12 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
     }
     const colorToken = input.colorToken ?? "default";
     const arrowEnds = input.arrowEnds ?? "end";
+    const normalizedLabel = normalizeConnectorLabel(input.label);
+    if (normalizedLabel !== null && [...normalizedLabel].length > CONNECTOR_LABEL_MAX_CHARS) {
+      return Promise.reject(
+        constraintViolation(`connector label is longer than ${CONNECTOR_LABEL_MAX_CHARS} characters`),
+      );
+    }
     const invalid = this.connectorInputError(input.boardId, input.fromCardId, input.toCardId, colorToken, arrowEnds);
     if (invalid) return Promise.reject(invalid);
     const now = Date.now();
@@ -545,7 +556,7 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       toCardId: input.toCardId,
       colorToken,
       arrowEnds,
-      label: null,
+      label: normalizedLabel,
       revision: 1,
       createdAt: now,
       updatedAt: now,
@@ -564,12 +575,19 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
     if (stored.revision !== input.expectedRevision) {
       return Promise.reject(staleRevision(input.expectedRevision, stored.revision));
     }
+    const normalizedLabel =
+      input.label === undefined ? stored.label : normalizeConnectorLabel(input.label);
+    if (normalizedLabel !== null && [...normalizedLabel].length > CONNECTOR_LABEL_MAX_CHARS) {
+      return Promise.reject(
+        constraintViolation(`connector label is longer than ${CONNECTOR_LABEL_MAX_CHARS} characters`),
+      );
+    }
     const next = {
       fromCardId: input.fromCardId ?? stored.fromCardId,
       toCardId: input.toCardId ?? stored.toCardId,
       colorToken: input.colorToken ?? stored.colorToken,
       arrowEnds: input.arrowEnds ?? stored.arrowEnds,
-      label: input.label === undefined ? stored.label : input.label,
+      label: normalizedLabel,
     };
     const invalid = this.connectorInputError(stored.boardId, next.fromCardId, next.toCardId, next.colorToken, next.arrowEnds);
     if (invalid) return Promise.reject(invalid);
@@ -598,6 +616,23 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
     const now = Date.now();
     for (const c of this.connectors.values()) {
       if ((cardIds.has(c.fromCardId) || cardIds.has(c.toCardId)) && c.deletedAt === null) c.deletedAt = now;
+    }
+  }
+
+  /** Как `connectors::delete_connectors_touching`: удаляет только стрелки, чей конец больше не на холсте доски стрелки. */
+  private softDeleteInvalidConnectorsTouching(cardIds: Set<string>): void {
+    const now = Date.now();
+    for (const c of this.connectors.values()) {
+      if (c.deletedAt !== null && c.trashBatchId === null) continue;
+      const touches = [c.fromCardId, c.toCardId].filter((id) => cardIds.has(id));
+      const invalid = touches.some((id) => {
+        const card = this.snapshot.cards.find((item) => item.id === id);
+        return !card || card.boardId !== c.boardId || Boolean((card as { unsorted?: boolean }).unsorted);
+      });
+      if (invalid) {
+        c.deletedAt ??= now;
+        c.trashBatchId = null;
+      }
     }
   }
 
@@ -1001,6 +1036,27 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
     return Promise.resolve(`/tmp/mock-assets/${assetId}.bin`);
   }
 
+  private lookupMockAsset(assetId: string | null | undefined): AssetDto | null {
+    if (!assetId) return null;
+    const allCards = [
+      ...this.snapshot.cards,
+      ...this.snapshot.unsortedCards,
+      ...[...this.trashBatches.values()].flatMap((b) => b.cards),
+    ];
+    for (const c of allCards) {
+      if (c.kind === "image" && c.asset.id === assetId) return structuredClone(c.asset);
+      if (c.kind === "file") {
+        if (c.asset.id === assetId) return structuredClone(c.asset);
+        if (c.previewAsset?.id === assetId) return structuredClone(c.previewAsset);
+      }
+      if (c.kind === "embed") {
+        if (c.previewAsset?.id === assetId) return structuredClone(c.previewAsset);
+        if (c.faviconAsset?.id === assetId) return structuredClone(c.faviconAsset);
+      }
+    }
+    return null;
+  }
+
   createImageCard(input: CreateImageCardInput): Promise<void> {
     const card = {
       kind: "image" as const,
@@ -1011,7 +1067,7 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       revision: 1,
       groupId: null,
       createdAt: Date.now(),
-      asset: {
+      asset: this.lookupMockAsset(input.assetId) ?? {
         id: input.assetId,
         fileName: "",
         mimeType: "",
@@ -1026,6 +1082,71 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
     };
     this.snapshot.cards.push(card);
     return Promise.resolve();
+  }
+
+  createEmbedCard(input: CreateEmbedCardInput): Promise<EmbedCardDto> {
+    if (!this.boards.has(input.boardId)) {
+      return Promise.reject({ code: "not_found", message: `board ${input.boardId}` });
+    }
+    const previewAsset = this.lookupMockAsset(input.previewAssetId);
+    const faviconAsset = this.lookupMockAsset(input.faviconAssetId);
+    const card: EmbedCardDto = {
+      kind: "embed",
+      id: input.id,
+      boardId: input.boardId,
+      frame: { ...input.frame },
+      zIndex: input.zIndex,
+      revision: 1,
+      groupId: null,
+      createdAt: Date.now(),
+      sourceUrl: input.sourceUrl,
+      displayUrl: input.displayUrl,
+      siteName: input.siteName ?? null,
+      title: input.title,
+      provider: input.provider ?? null,
+      descriptionJson: structuredClone(input.descriptionJson),
+      descriptionPlainText: documentToPlainText(input.descriptionJson),
+      descriptionOrigin: input.descriptionOrigin ?? null,
+      faviconAsset,
+      previewAsset,
+      previewOrigin: previewAsset ? (input.previewOrigin ?? null) : null,
+      metadataStatus: input.metadataStatus,
+      metadataError: input.metadataError ?? null,
+    };
+    this.snapshot.cards.push(card);
+    return Promise.resolve(structuredClone(card));
+  }
+
+  cloneFileCard(input: CloneFileCardInput): Promise<FileCardDto> {
+    if (!this.boards.has(input.boardId)) {
+      return Promise.reject({ code: "not_found", message: `board ${input.boardId}` });
+    }
+    const asset = this.lookupMockAsset(input.assetId) ?? {
+      id: input.assetId,
+      fileName: input.fileName ?? `${input.assetId}.bin`,
+      mimeType: input.mimeType,
+      width: null,
+      height: null,
+      sizeBytes: 0,
+      filePath: `${input.assetId}.bin`,
+      sha256: null,
+    };
+    const previewAsset = this.lookupMockAsset(input.previewAssetId);
+    const card: FileCardDto = {
+      kind: "file",
+      id: input.id,
+      boardId: input.boardId,
+      frame: { ...input.frame },
+      zIndex: input.zIndex,
+      revision: 1,
+      groupId: null,
+      createdAt: Date.now(),
+      asset,
+      previewText: input.previewText,
+      previewAsset,
+    };
+    this.snapshot.cards.push(card);
+    return Promise.resolve(structuredClone(card));
   }
 
   createBoardShortcut(input: CreateBoardShortcutInput): Promise<BoardShortcutDto> {
@@ -1667,6 +1788,25 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
           });
         }
       }
+      if (card.kind === "group") {
+        const title = card.title.trim();
+        if (title !== "" && title.toLowerCase().includes(q)) {
+          hits.push({
+            rank: 0,
+            result: {
+              entityId: card.id,
+              kind: "group",
+              title,
+              excerpt: null,
+              boardId: card.boardId,
+              boardTrail: this.buildBreadcrumbs(card.boardId),
+              ...identity(card.boardId),
+              thumbnailAsset: null,
+              createdAt: card.createdAt,
+            },
+          });
+        }
+      }
     }
 
     hits.sort(
@@ -1739,14 +1879,13 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       return Promise.reject(new Error("root board is protected"));
     }
     if (!this.quickBoards.some((q) => q.boardId === input.boardId)) {
-      const colorToken = "terracotta";
       this.quickBoards.push({
         boardId: input.boardId,
         title: board.title,
-        colorToken,
-        symbol: null,
+        colorToken: board.colorToken,
+        symbol: board.symbol,
         sortOrder: this.quickBoards.length,
-        coverAsset: null,
+        coverAsset: board.coverAsset,
       });
     }
     return Promise.resolve();
@@ -1797,12 +1936,13 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
   }
 
   setBoardCover(input: SetBoardCoverInput): Promise<void> {
+    const board = this.boards.get(input.boardId);
     const portal = this.snapshot.cards.find(
       (c): c is Extract<(typeof this.snapshot.cards)[number], { kind: "board_portal" }> =>
         c.kind === "board_portal" && c.target.id === input.boardId,
     );
-    if (!portal) return Promise.reject(new Error(`board not found: ${input.boardId}`));
-    portal.target.coverAsset = {
+    if (!board && !portal) return Promise.reject(new Error(`board not found: ${input.boardId}`));
+    const asset: AssetDto = {
       id: input.assetId,
       fileName: "cover.png",
       mimeType: "image/png",
@@ -1812,15 +1952,89 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       filePath: `${input.assetId}.png`,
       sha256: null,
     };
+    if (board) board.coverAsset = asset;
+    for (const card of this.snapshot.cards) {
+      if (card.kind === "board_portal" && card.target.id === input.boardId) {
+        card.target.coverAsset = asset;
+      } else if (card.kind === "board_shortcut" && card.target?.id === input.boardId) {
+        card.target.coverAsset = asset;
+      }
+    }
+    for (const qb of this.quickBoards) {
+      if (qb.boardId === input.boardId) qb.coverAsset = asset;
+    }
     return Promise.resolve();
   }
 
   removeBoardCover(boardId: string): Promise<void> {
-    const portal = this.snapshot.cards.find(
-      (c): c is Extract<(typeof this.snapshot.cards)[number], { kind: "board_portal" }> =>
-        c.kind === "board_portal" && c.target.id === boardId,
+    const board = this.boards.get(boardId);
+    if (board) board.coverAsset = null;
+    for (const card of this.snapshot.cards) {
+      if (card.kind === "board_portal" && card.target.id === boardId) {
+        card.target.coverAsset = null;
+      } else if (card.kind === "board_shortcut" && card.target?.id === boardId) {
+        card.target.coverAsset = null;
+      }
+    }
+    for (const qb of this.quickBoards) {
+      if (qb.boardId === boardId) qb.coverAsset = null;
+    }
+    return Promise.resolve();
+  }
+
+  setBoardAppearance(input: SetBoardAppearanceInput): Promise<void> {
+    if (input.colorToken === undefined && input.symbol === undefined) {
+      return Promise.reject(constraintViolation("set_board_appearance needs a color_token or symbol"));
+    }
+    if (
+      input.colorToken !== undefined &&
+      !(BOARD_COLOR_TOKENS as readonly string[]).includes(input.colorToken)
+    ) {
+      return Promise.reject(constraintViolation(`unknown board color: ${input.colorToken}`));
+    }
+    let normalizedSymbol: string | null | undefined = undefined;
+    if (input.symbol !== undefined) {
+      if (input.symbol === null) {
+        normalizedSymbol = null;
+      } else {
+        const trimmed = input.symbol.trim();
+        if (trimmed.length === 0) {
+          normalizedSymbol = null;
+        } else if (Array.from(trimmed).length > BOARD_SYMBOL_MAX_CHARS) {
+          return Promise.reject(
+            constraintViolation(`board symbol must be at most ${BOARD_SYMBOL_MAX_CHARS} characters`),
+          );
+        } else {
+          normalizedSymbol = trimmed;
+        }
+      }
+    }
+    const board = this.boards.get(input.boardId);
+    const hasPortal = this.snapshot.cards.some(
+      (c) => c.kind === "board_portal" && c.target.id === input.boardId,
     );
-    if (portal) portal.target.coverAsset = null;
+    if (!board && !hasPortal) {
+      return Promise.reject({ code: "not_found", message: input.boardId });
+    }
+    if (board) {
+      if (input.colorToken !== undefined) board.colorToken = input.colorToken;
+      if (normalizedSymbol !== undefined) board.symbol = normalizedSymbol;
+    }
+    for (const card of this.snapshot.cards) {
+      if (card.kind === "board_portal" && card.target.id === input.boardId) {
+        if (input.colorToken !== undefined) card.target.colorToken = input.colorToken;
+        if (normalizedSymbol !== undefined) card.target.symbol = normalizedSymbol;
+      } else if (card.kind === "board_shortcut" && card.target?.id === input.boardId) {
+        if (input.colorToken !== undefined) card.target.colorToken = input.colorToken;
+        if (normalizedSymbol !== undefined) card.target.symbol = normalizedSymbol;
+      }
+    }
+    for (const qb of this.quickBoards) {
+      if (qb.boardId === input.boardId) {
+        if (input.colorToken !== undefined) qb.colorToken = input.colorToken;
+        if (normalizedSymbol !== undefined) qb.symbol = normalizedSymbol;
+      }
+    }
     return Promise.resolve();
   }
 
@@ -1871,6 +2085,9 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       if (!this.boards.has(input.targetBoardId)) {
         throw new Error(`board not found: ${input.targetBoardId}`);
       }
+      if (input.groupAnchor && (!Number.isFinite(input.groupAnchor.x) || !Number.isFinite(input.groupAnchor.y))) {
+        throw constraintViolation("group anchor position must be finite");
+      }
 
       const cards = input.cards.map((item) => {
         const card = this.snapshot.cards.find((c) => c.id === item.id);
@@ -1905,27 +2122,168 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
         return { board, portal };
       });
 
-      const receiptCards = cards.map((card) => ({
-        id: card.id,
-        previousBoardId: card.boardId,
-        previousUnsorted: Boolean((card as { unsorted?: boolean }).unsorted),
-        previousFrame: { ...card.frame },
-        beforeRevision: card.revision,
-        afterRevision: card.revision + 1,
-      }));
+      const isUnsorted = (c: CardDto) => Boolean((c as { unsorted?: boolean }).unsorted);
+      const effectiveOf = (c: CardDto) => (isUnsorted(c) ? null : this.effectiveGroupId(c));
+      const movedGroupIds = new Set(
+        cards.filter((c) => c.kind === "group" && !isUnsorted(c)).map((c) => c.id),
+      );
+      const parentInMove = new Map<string, string>();
+      for (const c of cards) {
+        if (c.kind !== "group" || isUnsorted(c)) continue;
+        const parent = effectiveOf(c);
+        if (parent !== null && movedGroupIds.has(parent)) parentInMove.set(c.id, parent);
+      }
+      const rootMovingGroup = (start: string): string => {
+        let current = start;
+        const visited: string[] = [];
+        while (parentInMove.has(current)) {
+          const pos = visited.indexOf(current);
+          if (pos !== -1) return visited.slice(pos).sort()[0];
+          visited.push(current);
+          current = parentInMove.get(current)!;
+        }
+        return current;
+      };
+
+      const rootGroupOrder: string[] = [];
+      const rootGroupSeen = new Set<string>();
+      const cardRoot = cards.map((card) => {
+        if (card.kind === "group" && !isUnsorted(card)) {
+          const root = rootMovingGroup(card.id);
+          if (!rootGroupSeen.has(root)) {
+            rootGroupSeen.add(root);
+            rootGroupOrder.push(root);
+          }
+          return root;
+        }
+        const eff = effectiveOf(card);
+        return eff !== null && movedGroupIds.has(eff) ? rootMovingGroup(eff) : null;
+      });
+      const boardRoot = boards.map(({ portal }) => {
+        const eff = effectiveOf(portal);
+        return eff !== null && movedGroupIds.has(eff) ? rootMovingGroup(eff) : null;
+      });
+
+      type BBox = { minX: number; minY: number; maxX: number; maxY: number };
+      const bboxes = new Map<string, BBox>();
+      const includeFrame = (root: string, frame: { x: number; y: number; width: number; height: number }) => {
+        const existing = bboxes.get(root);
+        if (!existing) {
+          bboxes.set(root, {
+            minX: frame.x,
+            minY: frame.y,
+            maxX: frame.x + frame.width,
+            maxY: frame.y + frame.height,
+          });
+          return;
+        }
+        existing.minX = Math.min(existing.minX, frame.x);
+        existing.minY = Math.min(existing.minY, frame.y);
+        existing.maxX = Math.max(existing.maxX, frame.x + frame.width);
+        existing.maxY = Math.max(existing.maxY, frame.y + frame.height);
+      };
+      cards.forEach((card, i) => {
+        if (cardRoot[i]) includeFrame(cardRoot[i]!, card.frame);
+      });
+      boards.forEach(({ portal }, i) => {
+        if (boardRoot[i]) includeFrame(boardRoot[i]!, portal.frame);
+      });
+
+      const looseBoardIndices = boardRoot.flatMap((root, i) => (root === null ? [i] : []));
+      const blockDeltas = new Map<string, { dx: number; dy: number }>();
+      const looseBoardSlots = new Map<number, { x: number; y: number }>();
 
       const targetCards = this.snapshot.cards.filter((c) => c.boardId === input.targetBoardId);
       const bottom = targetCards.reduce((max, c) => Math.max(max, c.frame.y + c.frame.height), 0);
-      let cursor = bottom <= 0 ? 40 : bottom + 24;
-      const receiptBoards = boards.map(({ board, portal }) => {
-        const frame = { x: 40, y: cursor, width: portal.frame.width, height: portal.frame.height };
-        cursor += portal.frame.height + 24;
+
+      if (rootGroupOrder.length === 1 && input.groupAnchor) {
+        const root = rootGroupOrder[0];
+        const bbox = bboxes.get(root)!;
+        const rootFrame = cards.find((c) => c.id === root)!.frame;
+        const dx = Math.max(Math.max(0, input.groupAnchor.x) - rootFrame.x, -bbox.minX);
+        const dy = Math.max(Math.max(0, input.groupAnchor.y) - rootFrame.y, -bbox.minY);
+        blockDeltas.set(root, { dx, dy });
+        const baseBottom = Math.max(bottom, bbox.maxY + dy);
+        let cursor = baseBottom <= 0 ? 40 : baseBottom + 24;
+        for (const idx of looseBoardIndices) {
+          looseBoardSlots.set(idx, { x: 40, y: cursor });
+          cursor += Math.max(1, boards[idx].portal.frame.height) + 24;
+        }
+      } else {
+        let cursor = bottom <= 0 ? 40 : bottom + 24;
+        for (const root of rootGroupOrder) {
+          const bbox = bboxes.get(root)!;
+          blockDeltas.set(root, { dx: 40 - bbox.minX, dy: cursor - bbox.minY });
+          cursor += Math.max(1, bbox.maxY - bbox.minY) + 24;
+        }
+        for (const idx of looseBoardIndices) {
+          looseBoardSlots.set(idx, { x: 40, y: cursor });
+          cursor += Math.max(1, boards[idx].portal.frame.height) + 24;
+        }
+      }
+
+      const canvasPlacedIds = new Set<string>();
+      const receiptCards = cards.map((card, i) => {
+        const root = cardRoot[i];
+        if (root !== null) {
+          const { dx, dy } = blockDeltas.get(root)!;
+          const destFrame = { ...card.frame, x: card.frame.x + dx, y: card.frame.y + dy };
+          const eff = effectiveOf(card);
+          const destGroupId = eff !== null && movedGroupIds.has(eff) ? eff : null;
+          canvasPlacedIds.add(card.id);
+          return {
+            id: card.id,
+            previousBoardId: card.boardId,
+            previousUnsorted: isUnsorted(card),
+            previousFrame: { ...card.frame },
+            previousGroupId: card.groupId,
+            destinationUnsorted: false,
+            destinationFrame: destFrame,
+            destinationGroupId: destGroupId,
+            beforeRevision: card.revision,
+            afterRevision: card.revision + 1,
+          };
+        }
+        return {
+          id: card.id,
+          previousBoardId: card.boardId,
+          previousUnsorted: isUnsorted(card),
+          previousFrame: { ...card.frame },
+          previousGroupId: card.groupId,
+          destinationUnsorted: true,
+          destinationFrame: null,
+          destinationGroupId: card.groupId,
+          beforeRevision: card.revision,
+          afterRevision: card.revision + 1,
+        };
+      });
+
+      const receiptBoards = boards.map(({ board, portal }, i) => {
+        const root = boardRoot[i];
+        let destX: number;
+        let destY: number;
+        let destGroupId: string | null;
+        if (root !== null) {
+          const { dx, dy } = blockDeltas.get(root)!;
+          destX = portal.frame.x + dx;
+          destY = portal.frame.y + dy;
+          const eff = effectiveOf(portal);
+          destGroupId = eff !== null && movedGroupIds.has(eff) ? eff : null;
+        } else {
+          const slot = looseBoardSlots.get(i)!;
+          destX = slot.x;
+          destY = slot.y;
+          destGroupId = null;
+        }
+        canvasPlacedIds.add(portal.id);
         return {
           boardId: board.id,
           portalCardId: portal.id,
           previousParentBoardId: board.parentBoardId ?? "",
           previousPortalFrame: { ...portal.frame },
-          destinationPortalFrame: frame,
+          destinationPortalFrame: { x: destX, y: destY, width: portal.frame.width, height: portal.frame.height },
+          previousPortalGroupId: portal.groupId,
+          destinationPortalGroupId: destGroupId,
           beforeBoardRevision: board.revision,
           afterBoardRevision: board.revision + 1,
           beforePortalRevision: portal.revision,
@@ -1933,28 +2291,53 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
         };
       });
 
-      this.softDeleteConnectorsTouching(
-        new Set([...cards.map((card) => card.id), ...boards.map(({ portal }) => portal.id)]),
-      );
       cards.forEach((card, index) => {
-        card.revision = receiptCards[index].afterRevision;
+        const receipt = receiptCards[index];
+        card.revision = receipt.afterRevision;
         card.boardId = input.targetBoardId;
-        (card as { unsorted?: boolean }).unsorted = true;
+        if (!receipt.destinationUnsorted && receipt.destinationFrame) {
+          (card as { unsorted?: boolean }).unsorted = false;
+          card.frame = { ...receipt.destinationFrame };
+          card.groupId = receipt.destinationGroupId ?? null;
+        } else {
+          (card as { unsorted?: boolean }).unsorted = true;
+        }
       });
       boards.forEach(({ board, portal }, index) => {
         const receipt = receiptBoards[index];
         board.parentBoardId = input.targetBoardId;
         board.revision = receipt.afterBoardRevision;
         portal.boardId = input.targetBoardId;
+        (portal as { unsorted?: boolean }).unsorted = false;
         portal.frame = { ...receipt.destinationPortalFrame };
+        portal.groupId = receipt.destinationPortalGroupId ?? null;
         portal.revision = receipt.afterPortalRevision;
       });
+
+      const receiptConnectors: Array<{ id: string; previousBoardId: string }> = [];
+      const now = Date.now();
+      for (const c of this.connectors.values()) {
+        if (
+          c.deletedAt === null &&
+          c.boardId !== input.targetBoardId &&
+          canvasPlacedIds.has(c.fromCardId) &&
+          canvasPlacedIds.has(c.toCardId)
+        ) {
+          receiptConnectors.push({ id: c.id, previousBoardId: c.boardId });
+          c.boardId = input.targetBoardId;
+          c.updatedAt = now;
+        }
+      }
+      this.softDeleteInvalidConnectorsTouching(
+        new Set([...cards.map((card) => card.id), ...boards.map(({ portal }) => portal.id)]),
+      );
 
       return Promise.resolve({
         operationId: `mock-move-${Date.now()}`,
         targetBoardId: input.targetBoardId,
         cards: receiptCards,
         boards: receiptBoards,
+        connectors: receiptConnectors,
       });
     } catch (error) {
       return Promise.reject(error);
@@ -1990,6 +2373,7 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
         card.boardId = entry.previousBoardId;
         (card as { unsorted?: boolean }).unsorted = entry.previousUnsorted;
         card.frame = { ...entry.previousFrame };
+        if ("previousGroupId" in entry) card.groupId = entry.previousGroupId ?? null;
         card.revision = entry.afterRevision + 1;
       }
       for (const entry of receipt.boards) {
@@ -1999,8 +2383,20 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
         board.revision = entry.afterBoardRevision + 1;
         portal.boardId = entry.previousParentBoardId;
         portal.frame = { ...entry.previousPortalFrame };
+        if ("previousPortalGroupId" in entry) portal.groupId = entry.previousPortalGroupId ?? null;
         portal.revision = entry.afterPortalRevision + 1;
       }
+      const now = Date.now();
+      for (const entry of receipt.connectors ?? []) {
+        const connector = this.connectors.get(entry.id);
+        if (connector && connector.deletedAt === null) {
+          connector.boardId = entry.previousBoardId;
+          connector.updatedAt = now;
+        }
+      }
+      this.softDeleteInvalidConnectorsTouching(
+        new Set([...receipt.cards.map((c) => c.id), ...receipt.boards.map((b) => b.portalCardId)]),
+      );
       return Promise.resolve();
     } catch (error) {
       return Promise.reject(error);

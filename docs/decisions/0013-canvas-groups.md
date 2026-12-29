@@ -178,6 +178,38 @@ Implementation:
   any frame by definition); a cross-board move keeps the dormant value.
 - A conflict copy made by sync replay is a new card outside any group.
 
+## Revision 2026-12-23: cross-board group move
+
+Dragging a group (or a selection containing a group) onto a board portal, a
+breadcrumb or a board tab now moves the group and all of its transitive members
+(notes, media, nested groups, member portals) atomically onto the target
+board's **canvas** (`unsorted = 0`), preserving relative offsets and stored
+`group_id` values via `MoveSelectionToBoard`. Loose non-member cards in the same
+selection still land in Unsorted.
+
+- Blind drops (portal/breadcrumb, or multiple root groups) pick a free slot via
+  `free_position_slots`. Dropping a single root group via a board tab sends
+  `groupAnchor` and clamps the block so no card lands below `(0, 0)`.
+- A nested group moved without its outer group clears `group_id` on the target
+  board (and saves `previousGroupId` in the receipt so Undo reattaches it).
+- Live connectors whose endpoints both land on the target canvas relocate with
+  `UPDATE connectors SET board_id = ?1` (no revision bump, recorded in
+  `receipt.connectors` for Undo); connectors with one endpoint left behind or in
+  Unsorted are soft-deleted as before.
+- On the frontend, `portalAtPoint` uses cursor-only hit-testing whenever a group
+  is dragged (no 25% frame-overlap fallback) and excludes portals carried inside
+  the dragged group itself.
+
+## Revision 2026-12-23: copy & paste of groups
+
+Copying a group (`Cmd/Ctrl+C` or context menu «Copy») expands the selection
+with `expandMovedCardIds` to include all transitive members, nested subgroups,
+and live connectors whose endpoints both belong to the copied set. Pasting
+creates non-group items first, then group frames bottom-up (inner groups before
+outer groups, cycle-safe) with fresh `memberIds`, and finally recreates the
+internal connectors with remapped endpoint ids. All created cards, groups, and
+connectors undo together via one `TrashSelection` batch.
+
 Consequences: one nullable column, one more write only when a drop crosses a border,
 nothing for sync beyond the image key; the geometric helpers shrink to the drop rule.
 A 0.2.6 build ignores the unknown `group_id` key (`apply_card` reads named fields), so

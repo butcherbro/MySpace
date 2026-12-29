@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isShortcutKey } from "../app/use-workspace-shortcuts";
 import { BoardIdentityThumbnail } from "../boards/BoardIdentityThumbnail";
 import { HighlightedText } from "../components/HighlightedText";
 import type { SearchResultDto } from "../services/workspace-gateway";
@@ -62,6 +63,20 @@ export function SearchBar({ query, onQueryChange, results, loading, onSelect }: 
   const index = clampIndex(activeIndex);
 
   const open = query.trim() !== "";
+
+  // Cmd/Ctrl+K focuses and selects the search input from anywhere in the app
+  // (Latin and non-Latin layouts via `isShortcutKey`).
+  useEffect(() => {
+    function onWindowKeyDown(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && isShortcutKey(event, "k", "KeyK")) {
+        event.preventDefault();
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      }
+    }
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, []);
 
   // Clicking anywhere outside the search control closes it (clears the query),
   // so the panel does not linger until the user erases the field.

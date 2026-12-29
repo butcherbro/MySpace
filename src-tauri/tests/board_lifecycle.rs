@@ -3,7 +3,9 @@
 
 use myspace_lib::db::{bootstrap, open_in_memory};
 use myspace_lib::domain::board_service;
-use myspace_lib::domain::models::{CreateChildBoardInput, Frame, MoveBoardInput};
+use myspace_lib::domain::models::{
+    CreateChildBoardInput, Frame, MoveBoardInput, SetBoardAppearanceInput,
+};
 
 fn root_board_id(conn: &rusqlite::Connection) -> String {
     conn.query_row("SELECT root_board_id FROM workspaces LIMIT 1", [], |r| {
@@ -423,4 +425,102 @@ fn free_position_slots_cascade_below_existing_cards_without_collisions() {
         board_service::free_position_slots(&conn, "child", &[112.0]),
         vec![(40.0, 40.0)]
     );
+}
+
+#[test]
+fn set_board_appearance_updates_color_and_symbol_and_validates_inputs() {
+    let mut conn = open_in_memory().unwrap();
+    bootstrap::bootstrap(&mut conn).unwrap();
+    let home = root_board_id(&conn);
+    board_service::create_child_board(&mut conn, &mk(&home, "a", "pa", "Alpha")).unwrap();
+
+    board_service::set_board_appearance(
+        &mut conn,
+        &SetBoardAppearanceInput {
+            board_id: "a".to_string(),
+            color_token: Some("moss".to_string()),
+            symbol: Some(Some("  🚀  ".to_string())),
+        },
+    )
+    .unwrap();
+
+    let (color, symbol, revision): (String, Option<String>, i64) = conn
+        .query_row(
+            "SELECT color_token, symbol, revision FROM boards WHERE id = 'a'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(color, "moss");
+    assert_eq!(symbol.as_deref(), Some("🚀"));
+    assert_eq!(
+        revision, 1,
+        "appearance change does not bump board revision"
+    );
+
+    // Resetting symbol to None (or whitespace) keeps color_token untouched.
+    board_service::set_board_appearance(
+        &mut conn,
+        &SetBoardAppearanceInput {
+            board_id: "a".to_string(),
+            color_token: None,
+            symbol: Some(None),
+        },
+    )
+    .unwrap();
+    let (color_after, symbol_after): (String, Option<String>) = conn
+        .query_row(
+            "SELECT color_token, symbol FROM boards WHERE id = 'a'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(color_after, "moss");
+    assert_eq!(symbol_after, None);
+
+    // Validation: empty payload, unknown color, overly long symbol, missing board.
+    assert!(matches!(
+        board_service::set_board_appearance(
+            &mut conn,
+            &SetBoardAppearanceInput {
+                board_id: "a".to_string(),
+                color_token: None,
+                symbol: None,
+            },
+        ),
+        Err(myspace_lib::domain::errors::WorkspaceError::ConstraintViolation(_))
+    ));
+    assert!(matches!(
+        board_service::set_board_appearance(
+            &mut conn,
+            &SetBoardAppearanceInput {
+                board_id: "a".to_string(),
+                color_token: Some("neon".to_string()),
+                symbol: None,
+            },
+        ),
+        Err(myspace_lib::domain::errors::WorkspaceError::ConstraintViolation(_))
+    ));
+    assert!(matches!(
+        board_service::set_board_appearance(
+            &mut conn,
+            &SetBoardAppearanceInput {
+                board_id: "a".to_string(),
+                color_token: None,
+                symbol: Some(Some("123456789".to_string())),
+            },
+        ),
+        Err(myspace_lib::domain::errors::WorkspaceError::ConstraintViolation(_))
+    ));
+    assert!(matches!(
+        board_service::set_board_appearance(
+            &mut conn,
+            &SetBoardAppearanceInput {
+                board_id: "missing".to_string(),
+                color_token: Some("sky".to_string()),
+                symbol: None,
+            },
+        ),
+        Err(myspace_lib::domain::errors::WorkspaceError::NotFound(_))
+    ));
 }

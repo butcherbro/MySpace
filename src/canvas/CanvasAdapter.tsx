@@ -53,6 +53,8 @@ interface CanvasAdapterProps {
   renderCard: (card: CanvasCard) => ReactNode;
   /** The id of the card currently being edited, if any (forces node rebuild). */
   editingCardId?: string | null;
+  /** The id of the connector whose label is currently being edited, if any. */
+  editingConnectorId?: string | null;
   /** Exposes a screen->board coordinate converter (used for file drops). */
   onScreenToFlowReady?: (fn: (x: number, y: number) => { x: number; y: number }) => void;
   /** Imperative focus request: center + select a card after a board loads. */
@@ -171,6 +173,7 @@ export function CanvasAdapter({
   events,
   renderCard,
   editingCardId = null,
+  editingConnectorId = null,
   onScreenToFlowReady,
   focusRequest = null,
   highlightQuery = "",
@@ -308,6 +311,26 @@ export function CanvasAdapter({
   // Рёбра выводятся на каждом рендере из связей ∩ карточек; состояние холста —
   // только их выделение (React Flow сообщает о нём через onEdgesChange).
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<ReadonlySet<string>>(() => new Set());
+  const eventsRef = useRef(events);
+  useEffect(() => {
+    eventsRef.current = events;
+  }, [events]);
+  const handleEdgeLabelDoubleClick = useCallback(
+    (id: string) => eventsRef.current.onConnectorDoubleClick?.(id),
+    [],
+  );
+  const handleEdgeLabelContextMenu = useCallback(
+    (id: string, x: number, y: number) => eventsRef.current.onConnectorContextMenu?.(id, x, y),
+    [],
+  );
+  const handleEdgeLabelCommit = useCallback(
+    (id: string, label: string | null) => eventsRef.current.onConnectorLabelCommit?.(id, label),
+    [],
+  );
+  const handleEdgeLabelCancel = useCallback(
+    () => eventsRef.current.onConnectorLabelCancel?.(),
+    [],
+  );
   const edges = useMemo<ConnectorEdgeType[]>(
     () =>
       connectorsToEdgeLikes(connectors, cards).map((e) => ({
@@ -318,9 +341,27 @@ export function CanvasAdapter({
         sourceHandle: "out",
         targetHandle: "in",
         selected: selectedEdgeIds.has(e.id),
-        data: { colorToken: e.colorToken, arrowEnds: e.arrowEnds },
+        data: {
+          colorToken: e.colorToken,
+          arrowEnds: e.arrowEnds,
+          label: e.label,
+          editing: editingConnectorId === e.id,
+          onDoubleClick: handleEdgeLabelDoubleClick,
+          onContextMenu: handleEdgeLabelContextMenu,
+          onLabelCommit: handleEdgeLabelCommit,
+          onLabelCancel: handleEdgeLabelCancel,
+        },
       })),
-    [connectors, cards, selectedEdgeIds],
+    [
+      connectors,
+      cards,
+      selectedEdgeIds,
+      editingConnectorId,
+      handleEdgeLabelDoubleClick,
+      handleEdgeLabelContextMenu,
+      handleEdgeLabelCommit,
+      handleEdgeLabelCancel,
+    ],
   );
 
   // Выделение не должно переживать саму связь: иначе после удаления и undo
@@ -363,11 +404,15 @@ export function CanvasAdapter({
   const draggingCardIdRef = useRef<string | null>(null);
   // Перетаскивание с группой: члены групп (хранимый состав на старте жеста), которых
   // React Flow сам не двигает, и их стартовые позиции; `anchor` — узел под
-  // указателем, по его смещению двигаются члены.
+  // указателем, по его смещению двигаются члены. `dragged` помнит старт самих
+  // перетаскиваемых узлов для отката при переносе на другую доску.
   const groupDragRef = useRef<{
     anchorId: string;
     anchorStart: { x: number; y: number };
     members: Map<string, { x: number; y: number }>;
+    dragged: Map<string, { x: number; y: number }>;
+    expandedIds: string[];
+    excludedPortalIds: ReadonlySet<string>;
   } | null>(null);
 
   const cleanupWindowDragListeners = () => {
@@ -470,16 +515,26 @@ export function CanvasAdapter({
   const portalAtPoint = (
     node: Node<CardNodeData>,
     cursor: { x: number; y: number } | null,
+    options?: { excludedIds?: ReadonlySet<string>; cursorOnly?: boolean },
   ): CanvasCard | null => {
     const source = cards.find((c) => c.id === node.id);
     if (!source) return null;
+    const excluded = options?.excludedIds;
+    const isValidDropTarget = (c: CanvasCard): boolean => {
+      if ((c.kind !== "board_portal" && c.kind !== "board_shortcut") || !c.targetBoardId) return false;
+      if (c.id === source.id || excluded?.has(c.id)) return false;
+      // A shortcut pointing back at the open board itself must not swallow cards on that board.
+      if (c.targetBoardId === source.boardId) return false;
+      // A portal cannot drop onto a shortcut pointing at that same portal's board.
+      if (source.kind === "board_portal" && source.targetBoardId === c.targetBoardId) return false;
+      return true;
+    };
 
     if (cursor) {
       let cursorHit: CanvasCard | null = null;
       let bestZ = -Infinity;
       for (const c of cards) {
-        if (c.kind !== "board_portal" || !c.targetBoardId) continue;
-        if (c.id === source.id) continue; // never drop onto itself
+        if (!isValidDropTarget(c)) continue;
         const { frame } = c;
         const inside =
           cursor.x >= frame.x &&
@@ -494,6 +549,8 @@ export function CanvasAdapter({
       if (cursorHit) return cursorHit;
     }
 
+    if (options?.cursorOnly) return null;
+
     const rect = {
       x: node.position.x,
       y: node.position.y,
@@ -504,8 +561,7 @@ export function CanvasAdapter({
     let best: CanvasCard | null = null;
     let bestRatio = 0;
     for (const c of cards) {
-      if (c.kind !== "board_portal" || !c.targetBoardId) continue;
-      if (c.id === source.id) continue; // never drop onto itself
+      if (!isValidDropTarget(c)) continue;
       const ratio = frameIntersectionRatio(rect, c.frame);
       if (ratio > bestRatio) {
         bestRatio = ratio;
@@ -559,6 +615,11 @@ export function CanvasAdapter({
     events.onConnectorContextMenu?.(edge.id, event.clientX, event.clientY);
   };
 
+  const handleEdgeDoubleClick = (event: React.MouseEvent, edge: ConnectorEdgeType) => {
+    event.stopPropagation();
+    events.onConnectorDoubleClick?.(edge.id);
+  };
+
   const handleNodeDragStop = (
     event: React.MouseEvent | MouseEvent | TouchEvent | undefined,
     node: Node<CardNodeData> | undefined,
@@ -595,7 +656,7 @@ export function CanvasAdapter({
     // consumed (pinned to Quick Boards / moved to a portal), stop here and do
     // not also persist a plain reposition.
     if (events.onCardDragEnd?.()) {
-      if (groupDrag) restoreGroupMembers(groupDrag.members);
+      if (groupDrag) restoreGroupPositions(groupDrag);
       return;
     }
 
@@ -603,14 +664,23 @@ export function CanvasAdapter({
     // drag is over, cleanup above already ran, and nothing is left to persist.
     if (ids.length === 0) return;
 
+    const expandedIds = groupDrag
+      ? [...new Set([...ids, ...groupDrag.members.keys()])]
+      : ids;
+
     // Drop onto a portal: if the dragged card (or group) lands inside a board
-    // portal, move the whole selection there instead of repositioning. Жест с
-    // группой в v1 только перемещает по доске (см. handleNodeDragStart).
+    // portal, move the whole selection (with group members) there instead of
+    // repositioning. Для жеста с группой цель определяется только по курсору,
+    // чтобы край большой рамки не задел соседний портал при обычном сдвиге.
     const dragged = nodesRef.current.find((n) => n.id === ids[0]);
-    if (dragged && !groupDrag) {
-      const portal = portalAtPoint(dragged, cursorPoint);
+    if (dragged) {
+      const portal = portalAtPoint(dragged, cursorPoint, {
+        excludedIds: new Set(expandedIds),
+        cursorOnly: Boolean(groupDrag),
+      });
       if (portal?.targetBoardId) {
-        events.onCardsDroppedOnPortal?.(ids, portal.targetBoardId);
+        if (groupDrag) restoreGroupPositions(groupDrag);
+        events.onCardsDroppedOnPortal?.(expandedIds, portal.targetBoardId);
         return;
       }
     }
@@ -706,8 +776,6 @@ export function CanvasAdapter({
   const handleNodeDrag = (event: React.MouseEvent | MouseEvent | TouchEvent, node: Node<CardNodeData>) => {
     const groupDrag = groupDragRef.current;
     if (groupDrag) {
-      // Жест с группой: члены следуют за рамкой; порталы, хлебные крошки и
-      // вкладки как цели броска в v1 не участвуют.
       // Группа без членов: не трогаем state на каждом кадре — иначе каждый
       // шаг указателя пересобирал бы массив узлов и перерисовывал холст.
       if (node.id === groupDrag.anchorId && groupDrag.members.size > 0) {
@@ -720,12 +788,14 @@ export function CanvasAdapter({
           }),
         );
       }
-      return;
     }
     // The hover highlight must resolve the same way the eventual drop will
-    // (cursor-first, overlap fallback) — otherwise the highlighted portal
-    // would lie about where the card is about to land.
-    const portal = portalAtPoint(node, cursorFlowPoint(event));
+    // (cursor-first, overlap fallback; cursor-only for groups) — otherwise the
+    // highlighted portal would lie about where the card is about to land.
+    const portal = portalAtPoint(node, cursorFlowPoint(event), {
+      excludedIds: groupDrag?.excludedPortalIds,
+      cursorOnly: Boolean(groupDrag),
+    });
     const portalId = portal?.id ?? null;
     if (portalId !== highlightedPortalRef.current) {
       highlightedPortalRef.current = portalId;
@@ -764,10 +834,25 @@ export function CanvasAdapter({
       }
     }
     const hasGroup = draggedIds.some((id) => cards.find((c) => c.id === id)?.kind === "group");
-    groupDragRef.current = hasGroup ? { anchorId: node.id, anchorStart: { ...node.position }, members } : null;
-    // Перенос группы на другую доску (портал, крошки, вкладка) в v1 не
-    // поддержан: её члены остались бы здесь. Такой жест — только перемещение.
-    if (hasGroup) return;
+    if (hasGroup) {
+      const draggedStart = new Map<string, { x: number; y: number }>();
+      for (const id of draggedIds) {
+        const draggedNode = nodesRef.current.find((n) => n.id === id);
+        const position = draggedNode?.position ?? cards.find((c) => c.id === id)?.frame;
+        if (position) draggedStart.set(id, { x: position.x, y: position.y });
+      }
+      const expandedIds = [...new Set([...draggedIds, ...members.keys()])];
+      groupDragRef.current = {
+        anchorId: node.id,
+        anchorStart: { ...node.position },
+        members,
+        dragged: draggedStart,
+        expandedIds,
+        excludedPortalIds: new Set(expandedIds),
+      };
+    } else {
+      groupDragRef.current = null;
+    }
 
     const report = (e: PointerEvent) => {
       const cardId = draggingCardIdRef.current;
@@ -791,12 +876,13 @@ export function CanvasAdapter({
     }
   };
 
-  // Жест не закончился перемещением: члены групп возвращаются на места.
-  const restoreGroupMembers = (members: Map<string, { x: number; y: number }>) => {
-    if (members.size === 0) return;
+  // Жест не закончился обычным перемещением: рамка и её члены возвращаются на
+  // стартовые места (на случай отмены или отказа бэкенда).
+  const restoreGroupPositions = (groupDrag: NonNullable<typeof groupDragRef.current>) => {
+    if (groupDrag.members.size === 0 && groupDrag.dragged.size === 0) return;
     setNodes((prev) =>
       prev.map((n) => {
-        const start = members.get(n.id);
+        const start = groupDrag.members.get(n.id) ?? groupDrag.dragged.get(n.id);
         return start ? { ...n, position: start } : n;
       }),
     );
@@ -840,7 +926,8 @@ export function CanvasAdapter({
   const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if ((e.metaKey || e.ctrlKey) && isShortcutKey(e, "a", "KeyA")) {
       const target = e.target as HTMLElement;
-      const isEditing = target.tagName === "TEXTAREA" || target.isContentEditable;
+      const isEditing =
+        target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable;
       if (!isEditing) {
         e.preventDefault();
         const allIds = cards.map((c) => c.id);
@@ -910,6 +997,7 @@ export function CanvasAdapter({
         isValidConnection={isValidConnection}
         onConnect={handleConnect}
         onEdgeContextMenu={handleEdgeContextMenu}
+        onEdgeDoubleClick={handleEdgeDoubleClick}
         edgesFocusable={false}
         nodesFocusable
         elementsSelectable

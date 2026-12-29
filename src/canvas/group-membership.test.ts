@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { CanvasCard, CanvasFrame } from "./canvas-types";
-import { descendantGroupIds, groupForDrop, groupMembers, isInsideGroup } from "./group-membership";
+import {
+  descendantGroupIds,
+  expandMovedCardIds,
+  groupForDrop,
+  groupMembers,
+  isInsideGroup,
+  singleRootGroupId,
+} from "./group-membership";
 
 const group: CanvasFrame = { x: 100, y: 100, width: 400, height: 300 };
 
@@ -105,5 +112,69 @@ describe("groupForDrop", () => {
     const note = card("note", "note", { x: 0, y: 0, width: 2000, height: 2000 });
     expect(groupForDrop(inSmall, [note, big, small], new Set(["small"]))).toBe("big");
     expect(groupForDrop(inSmall, [note, big, small], new Set(["small", "big"]))).toBeNull();
+  });
+});
+
+describe("expandMovedCardIds", () => {
+  const f: CanvasFrame = { x: 0, y: 0, width: 100, height: 100 };
+  const cards = [
+    card("outer", "group", f),
+    card("inner", "group", f, "outer"),
+    card("a", "note", f, "outer"),
+    card("b", "note", f, "inner"),
+    card("loose", "note", f),
+  ];
+
+  it("expands groups transitively without duplicates", () => {
+    expect(expandMovedCardIds(["outer", "a"], cards)).toEqual(["outer", "inner", "a", "b"]);
+    expect(expandMovedCardIds(["inner"], cards)).toEqual(["inner", "b"]);
+    expect(expandMovedCardIds(["loose"], cards)).toEqual(["loose"]);
+  });
+
+  it("terminates on cyclic group references", () => {
+    const cyclic = [card("g1", "group", f, "g2"), card("g2", "group", f, "g1"), card("n", "note", f, "g2")];
+    expect(expandMovedCardIds(["g1"], cyclic)).toEqual(["g1", "g2", "n"]);
+  });
+});
+
+describe("singleRootGroupId", () => {
+  it("returns the root group id for one group with nested subgroups and members", () => {
+    expect(
+      singleRootGroupId([
+        { cardId: "n1", kind: "note", groupId: "inner" },
+        { cardId: "inner", kind: "group", groupId: "outer" },
+        { cardId: "outer", kind: "group", groupId: null },
+      ]),
+    ).toBe("outer");
+  });
+
+  it("returns null for loose cards, two sibling groups, no groups, or cycles", () => {
+    expect(
+      singleRootGroupId([
+        { cardId: "outer", kind: "group", groupId: null },
+        { cardId: "n1", kind: "note", groupId: "outer" },
+        { cardId: "loose", kind: "note", groupId: null },
+      ]),
+    ).toBeNull();
+    expect(
+      singleRootGroupId([
+        { cardId: "g1", kind: "group", groupId: null },
+        { cardId: "g2", kind: "group", groupId: null },
+      ]),
+    ).toBeNull();
+    expect(singleRootGroupId([{ cardId: "n1", kind: "note", groupId: null }])).toBeNull();
+    expect(
+      singleRootGroupId([
+        { cardId: "g1", kind: "group", groupId: "g2" },
+        { cardId: "g2", kind: "group", groupId: "g1" },
+      ]),
+    ).toBeNull();
+    expect(
+      singleRootGroupId([
+        { cardId: "root", kind: "group", groupId: null },
+        { cardId: "g1", kind: "group", groupId: "g2" },
+        { cardId: "g2", kind: "group", groupId: "g1" },
+      ]),
+    ).toBeNull();
   });
 });

@@ -525,6 +525,9 @@ pub struct CreateConnectorInput {
     /// По умолчанию `end`.
     #[serde(default)]
     pub arrow_ends: Option<String>,
+    /// Необязательная текстовая подпись (например, при вставке скопированной группы).
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 /// Ввод правки коннектора; отсутствующие поля не меняются.
@@ -553,6 +556,53 @@ where
     D: serde::Deserializer<'de>,
 {
     Option::<String>::deserialize(deserializer).map(Some)
+}
+
+/// Input for pasting/cloning an embed (Link) card from a clipboard snapshot,
+/// preserving its enriched metadata, user/site description, and shared preview
+/// / favicon assets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateEmbedCardInput {
+    pub id: String,
+    pub board_id: String,
+    pub frame: Frame,
+    pub z_index: i64,
+    pub source_url: String,
+    pub display_url: String,
+    #[serde(default)]
+    pub site_name: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+    pub description_json: Value,
+    #[serde(default)]
+    pub description_origin: Option<String>,
+    #[serde(default)]
+    pub preview_asset_id: Option<String>,
+    #[serde(default)]
+    pub favicon_asset_id: Option<String>,
+    #[serde(default)]
+    pub preview_origin: Option<String>,
+    pub metadata_status: String,
+    #[serde(default)]
+    pub metadata_error: Option<String>,
+}
+
+/// Input for pasting/cloning a File Card referencing an already-imported
+/// managed asset (copy-in model: the file on disk is shared, never duplicated).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneFileCardInput {
+    pub id: String,
+    pub board_id: String,
+    pub frame: Frame,
+    pub z_index: i64,
+    pub asset_id: String,
+    pub mime_type: String,
+    pub preview_text: String,
+    #[serde(default)]
+    pub preview_asset_id: Option<String>,
 }
 
 /// Input for creating a note card.
@@ -613,6 +663,21 @@ pub struct CardsReceipt {
 #[serde(rename_all = "camelCase")]
 pub struct ViewportReceipt {
     pub revision: i64,
+}
+
+/// Input for updating a board's fallback tile color and/or custom symbol/icon.
+/// Like `set_board_cover`, this is cosmetic (`meta` register in sync) and does
+/// not bump `boards.revision`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetBoardAppearanceInput {
+    pub board_id: String,
+    #[serde(default)]
+    pub color_token: Option<String>,
+    /// Absent = unchanged; `null` (`Some(None)`) = reset to automatic title glyph;
+    /// non-empty string = custom symbol/emoji.
+    #[serde(default, deserialize_with = "present_or_null")]
+    pub symbol: Option<Option<String>>,
 }
 
 /// Input for setting a note card's background color preset. Does not bump the
@@ -725,6 +790,22 @@ pub enum SelectionLeafPlacement {
     Unsorted,
 }
 
+/// A 2D point on a board canvas (board-space coordinates).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 /// Input for the one atomic mixed-selection move (ADR-0007). Either every listed
 /// card and board moves, or nothing does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -737,9 +818,15 @@ pub struct MoveSelectionToBoardInput {
     pub cards: Vec<MoveSelectionCard>,
     pub boards: Vec<MoveSelectionBoard>,
     pub leaf_placement: SelectionLeafPlacement,
+    /// Optional target top-left position for a single root group block (e.g.
+    /// dropped onto the canvas via a board tab). Ignored when there is not
+    /// exactly one root group block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_anchor: Option<CanvasPoint>,
 }
 
-/// One moved leaf, carrying everything the atomic undo needs to put it back.
+/// One moved leaf or group-block card, carrying everything the atomic undo needs
+/// to put it back.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MovedCardReceipt {
@@ -747,6 +834,14 @@ pub struct MovedCardReceipt {
     pub previous_board_id: String,
     pub previous_unsorted: bool,
     pub previous_frame: Frame,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_group_id: Option<String>,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub destination_unsorted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_frame: Option<Frame>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_group_id: Option<String>,
     pub before_revision: i64,
     pub after_revision: i64,
 }
@@ -760,10 +855,22 @@ pub struct MovedBoardReceipt {
     pub previous_parent_board_id: String,
     pub previous_portal_frame: Frame,
     pub destination_portal_frame: Frame,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_portal_group_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_portal_group_id: Option<String>,
     pub before_board_revision: i64,
     pub after_board_revision: i64,
     pub before_portal_revision: i64,
     pub after_portal_revision: i64,
+}
+
+/// One live connector moved alongside a group block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedConnectorReceipt {
+    pub id: String,
+    pub previous_board_id: String,
 }
 
 /// The receipt of one mixed-selection move. It is also the undo's input, so the
@@ -775,6 +882,8 @@ pub struct MoveSelectionToBoardReceipt {
     pub target_board_id: String,
     pub cards: Vec<MovedCardReceipt>,
     pub boards: Vec<MovedBoardReceipt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connectors: Vec<MovedConnectorReceipt>,
 }
 
 /// Input for duplicating a Board Portal's whole subtree (todo.md №16): a new

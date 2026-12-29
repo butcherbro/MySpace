@@ -21,12 +21,14 @@
 //! - копия доски получает копии коннекторов с переназначенными концами
 //!   ([`copy_board_connectors`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::errors::WorkspaceError;
-use crate::domain::models::{ConnectorDto, CreateConnectorInput, UpdateConnectorInput};
+use crate::domain::models::{
+    ConnectorDto, CreateConnectorInput, MovedConnectorReceipt, UpdateConnectorInput,
+};
 
 use super::super::db;
 use super::immediate_tx;
@@ -37,6 +39,24 @@ pub const CONNECTOR_COLOR_TOKENS: &[&str] = &[
 ];
 /// Допустимые положения наконечников.
 pub const CONNECTOR_ARROW_ENDS: &[&str] = &["end", "both", "none"];
+/// Максимальная длина подписи на стрелке (в символах Unicode).
+pub const CONNECTOR_LABEL_MAX_CHARS: usize = 200;
+
+fn normalize_label(raw: Option<&str>) -> Result<Option<String>, WorkspaceError> {
+    let Some(text) = raw else {
+        return Ok(None);
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > CONNECTOR_LABEL_MAX_CHARS {
+        return Err(WorkspaceError::ConstraintViolation(format!(
+            "connector label is longer than {CONNECTOR_LABEL_MAX_CHARS} characters"
+        )));
+    }
+    Ok(Some(trimmed.to_string()))
+}
 
 const COLUMNS: &str = "k.id, k.board_id, k.from_card_id, k.to_card_id, k.color_token,
      k.arrow_ends, k.label, k.revision, k.created_at, k.updated_at";
@@ -142,6 +162,7 @@ pub fn create_connector(
     let arrow_ends = input.arrow_ends.as_deref().unwrap_or("end");
     validate_token(color_token, CONNECTOR_COLOR_TOKENS, "color")?;
     validate_token(arrow_ends, CONNECTOR_ARROW_ENDS, "arrow ends")?;
+    let normalized_label = normalize_label(input.label.as_deref())?;
     let now = db::migrations::now_millis();
 
     // BEGIN IMMEDIATE до проверок: проверки и вставка атомарны относительно
@@ -183,8 +204,8 @@ pub fn create_connector(
 
     tx.execute(
         "INSERT INTO connectors (id, board_id, from_card_id, to_card_id, color_token, arrow_ends,
-                                 revision, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7)",
+                                 label, revision, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)",
         params![
             input.id,
             input.board_id,
@@ -192,6 +213,7 @@ pub fn create_connector(
             input.to_card_id,
             color_token,
             arrow_ends,
+            normalized_label,
             now
         ],
     )?;
@@ -238,7 +260,7 @@ pub fn update_connector(
         validate_endpoints(&tx, &current.board_id, from_card_id, to_card_id)?;
     }
     let label = match &input.label {
-        Some(label) => label.clone(),
+        Some(raw) => normalize_label(raw.as_deref())?,
         None => current.label.clone(),
     };
 
@@ -333,6 +355,56 @@ pub fn delete_connectors_touching(
         stmt.execute(params![card_id, now])?;
     }
     Ok(())
+}
+
+/// Переносит на `target_board_id` живые коннекторы, у которых оба конца
+/// попали на холст целевой доски (`canvas_placed_ids`), не меняя их ревизию,
+/// чтобы не ломать стек undo собственных правок стрелки. Возвращает перенесённые
+/// стрелки с их прежней доской (для undo).
+pub fn relocate_connectors_between(
+    conn: &Connection,
+    canvas_placed_ids: &HashSet<&str>,
+    target_board_id: &str,
+    now: i64,
+) -> Result<Vec<MovedConnectorReceipt>, WorkspaceError> {
+    if canvas_placed_ids.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let mut rows: Vec<(String, String, String, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, board_id, from_card_id, to_card_id
+         FROM connectors
+         WHERE deleted_at IS NULL AND (from_card_id = ?1 OR to_card_id = ?1)",
+    )?;
+    for card_id in canvas_placed_ids {
+        let iter = stmt.query_map([*card_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        for row in iter {
+            let (id, board_id, from_card_id, to_card_id): (String, String, String, String) = row?;
+            if seen.insert(id.clone()) {
+                rows.push((id, board_id, from_card_id, to_card_id));
+            }
+        }
+    }
+    let mut relocated = Vec::new();
+    let mut update = conn.prepare_cached(
+        "UPDATE connectors SET board_id = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL",
+    )?;
+    for (id, board_id, from_card_id, to_card_id) in rows {
+        if board_id != target_board_id
+            && canvas_placed_ids.contains(from_card_id.as_str())
+            && canvas_placed_ids.contains(to_card_id.as_str())
+        {
+            update.execute(params![target_board_id, now, id])?;
+            relocated.push(MovedConnectorReceipt {
+                id,
+                previous_board_id: board_id,
+            });
+        }
+    }
+    Ok(relocated)
 }
 
 /// Копирует живые коннекторы `source_board_id` на `new_board_id`, переводя

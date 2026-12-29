@@ -21,10 +21,12 @@ import type {
   BoardSnapshot,
   BoardSummary,
   CardDto,
+  CloneFileCardInput,
   ConvertNoteToEmbedInput,
   CopyImageCardsInput,
   CreateBoardShortcutInput,
   CreateChildBoardInput,
+  CreateEmbedCardInput,
   DuplicateBoardInput,
   DuplicateBoardReceipt,
   CreateFileCardInput,
@@ -55,6 +57,7 @@ import type {
   ReorderQuickBoardsInput,
   SaveViewportInput,
   SearchResultDto,
+  SetBoardAppearanceInput,
   SetBoardCoverInput,
   SetNoteColorInput,
   StartupFailure,
@@ -156,6 +159,16 @@ export class TauriWorkspaceGateway implements WorkspaceGateway {
 
   createImageCard(input: CreateImageCardInput): Promise<void> {
     return invoke<void>("create_image_card", { input });
+  }
+
+  async createEmbedCard(input: CreateEmbedCardInput): Promise<EmbedCardDto> {
+    const embed = await invoke<Omit<EmbedCardDto, "kind">>("create_embed_card", { input });
+    return { ...embed, kind: "embed" };
+  }
+
+  async cloneFileCard(input: CloneFileCardInput): Promise<FileCardDto> {
+    const card = await invoke<Omit<FileCardDto, "kind">>("clone_file_card", { input });
+    return { ...card, kind: "file" };
   }
 
   createBoardShortcut(input: CreateBoardShortcutInput): Promise<BoardShortcutDto> {
@@ -278,6 +291,10 @@ export class TauriWorkspaceGateway implements WorkspaceGateway {
 
   removeBoardCover(boardId: string): Promise<void> {
     return invoke<void>("remove_board_cover", { boardId });
+  }
+
+  setBoardAppearance(input: SetBoardAppearanceInput): Promise<void> {
+    return invoke<void>("set_board_appearance", { input });
   }
 
   setNoteColor(input: SetNoteColorInput): Promise<void> {

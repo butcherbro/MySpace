@@ -401,6 +401,7 @@ export interface CreateConnectorInput {
   colorToken?: string;
   /** По умолчанию 'end'. */
   arrowEnds?: ConnectorArrowEnds;
+  label?: string | null;
 }
 
 export interface UpdateConnectorInput {
@@ -536,6 +537,38 @@ export interface CreateImageCardInput {
   captionJson: unknown;
 }
 
+export interface CreateEmbedCardInput {
+  id: string;
+  boardId: string;
+  frame: Frame;
+  zIndex: number;
+  sourceUrl: string;
+  displayUrl: string;
+  siteName?: string | null;
+  title: string;
+  provider?: string | null;
+  descriptionJson: unknown;
+  descriptionOrigin?: "user" | "site" | null;
+  previewAssetId?: string | null;
+  faviconAssetId?: string | null;
+  previewOrigin?: "fetched" | "custom" | null;
+  metadataStatus: LinkMetadataStatus;
+  metadataError?: string | null;
+}
+
+export interface CloneFileCardInput {
+  id: string;
+  boardId: string;
+  frame: Frame;
+  zIndex: number;
+  assetId: string;
+  mimeType: string;
+  previewText: string;
+  previewAssetId?: string | null;
+  /** Optional display hint used by the in-memory browser mock when the source card was already cleared. */
+  fileName?: string;
+}
+
 export interface CreateFolderAliasInput {
   id: string;
   boardId: string;
@@ -636,7 +669,7 @@ export interface EmptyTrashResult {
 /** A single workspace search result. */
 export interface SearchResultDto {
   entityId: string;
-  kind: "board" | "note" | "link" | "image" | "folder" | "file";
+  kind: "board" | "note" | "link" | "image" | "folder" | "file" | "group";
   title: string;
   /** Bounded match-context snippet; `null` when the match is in the title. */
   excerpt: string | null;
@@ -667,6 +700,12 @@ export interface CopyImageCardsInput {
 export interface SetBoardCoverInput {
   boardId: string;
   assetId: string;
+}
+
+export interface SetBoardAppearanceInput {
+  boardId: string;
+  colorToken?: string;
+  symbol?: string | null;
 }
 
 export interface SetNoteColorInput {
@@ -740,6 +779,8 @@ export interface WorkspaceGateway {
   importAsset(input: ImportAssetInput): Promise<AssetDto>;
   resolveAssetPath(assetId: string): Promise<string>;
   createImageCard(input: CreateImageCardInput): Promise<void>;
+  createEmbedCard(input: CreateEmbedCardInput): Promise<EmbedCardDto>;
+  cloneFileCard(input: CloneFileCardInput): Promise<FileCardDto>;
   createBoardShortcut(input: CreateBoardShortcutInput): Promise<BoardShortcutDto>;
   createFolderAlias(input: CreateFolderAliasInput): Promise<FilesystemAliasDto>;
   listFolderPreview(cardId: string, limit: number): Promise<FolderPreviewDto>;
@@ -773,6 +814,7 @@ export interface WorkspaceGateway {
   importClipboardImage(): Promise<AssetDto>;
   setBoardCover(input: SetBoardCoverInput): Promise<void>;
   removeBoardCover(boardId: string): Promise<void>;
+  setBoardAppearance(input: SetBoardAppearanceInput): Promise<void>;
   setNoteColor(input: SetNoteColorInput): Promise<void>;
   moveCardsToBoardUnsorted(input: MoveCardsToUnsortedInput): Promise<CardsReceipt>;
   /** One atomic call for a mixed selection of leaves and Board Portals (ADR-0007). */
@@ -933,6 +975,12 @@ export interface MoveSelectionBoard {
 /** Where the leaf cards land. Only `unsorted` exists today. */
 export type SelectionLeafPlacement = "unsorted";
 
+/** A 2D point on a board canvas (board-space coordinates). */
+export interface CanvasPoint {
+  x: number;
+  y: number;
+}
+
 export interface MoveSelectionToBoardInput {
   /** Replay guard: the same key must return the original receipt. */
   idempotencyKey: string;
@@ -940,14 +988,20 @@ export interface MoveSelectionToBoardInput {
   cards: MoveSelectionCard[];
   boards: MoveSelectionBoard[];
   leafPlacement: SelectionLeafPlacement;
+  /** Optional target top-left position for a single root group block. */
+  groupAnchor?: CanvasPoint;
 }
 
-/** One moved leaf, carrying everything the atomic undo needs to put it back. */
+/** One moved leaf or group-block card, carrying everything the atomic undo needs to put it back. */
 export interface MovedCardReceipt {
   id: string;
   previousBoardId: string;
   previousUnsorted: boolean;
   previousFrame: Frame;
+  previousGroupId?: string | null;
+  destinationUnsorted?: boolean;
+  destinationFrame?: Frame | null;
+  destinationGroupId?: string | null;
   beforeRevision: number;
   afterRevision: number;
 }
@@ -959,10 +1013,18 @@ export interface MovedBoardReceipt {
   previousParentBoardId: string;
   previousPortalFrame: Frame;
   destinationPortalFrame: Frame;
+  previousPortalGroupId?: string | null;
+  destinationPortalGroupId?: string | null;
   beforeBoardRevision: number;
   afterBoardRevision: number;
   beforePortalRevision: number;
   afterPortalRevision: number;
+}
+
+/** One live connector moved alongside a group block. */
+export interface MovedConnectorReceipt {
+  id: string;
+  previousBoardId: string;
 }
 
 /** The receipt of one mixed-selection move; also the undo's input. */
@@ -971,4 +1033,5 @@ export interface MoveSelectionToBoardReceipt {
   targetBoardId: string;
   cards: MovedCardReceipt[];
   boards: MovedBoardReceipt[];
+  connectors?: MovedConnectorReceipt[];
 }

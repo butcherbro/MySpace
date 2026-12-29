@@ -49,6 +49,7 @@ import { useViewportController } from "./state/use-viewport-controller";
 import { BoardBreadcrumbs } from "./navigation/BoardBreadcrumbs";
 import { BoardTabs } from "./navigation/BoardTabs";
 import { QuickBoardsRail } from "./navigation/QuickBoardsRail";
+import { BoardAppearancePopover } from "./boards/BoardAppearancePopover";
 import { UndoRedoControls } from "./navigation/UndoRedoControls";
 import { UnsortedPanel } from "./navigation/UnsortedPanel";
 import { MutationQueue } from "./persistence/entity-write-queue";
@@ -321,9 +322,36 @@ function App() {
     zIndex: c.zIndex,
     revision: c.revision,
     groupId: c.groupId,
-    targetBoardId: c.kind === "board_portal" ? c.target.id : undefined,
-    portalTitle: c.kind === "board_portal" ? c.target.title : undefined,
-    portalCoverAssetId: c.kind === "board_portal" ? c.target.coverAsset?.id ?? undefined : undefined,
+    targetBoardId:
+      c.kind === "board_portal"
+        ? c.target.id
+        : c.kind === "board_shortcut"
+          ? c.target?.id ?? undefined
+          : undefined,
+    portalTitle:
+      c.kind === "board_portal"
+        ? c.target.title
+        : c.kind === "board_shortcut"
+          ? c.target?.title ?? undefined
+          : undefined,
+    portalCoverAssetId:
+      c.kind === "board_portal"
+        ? c.target.coverAsset?.id ?? undefined
+        : c.kind === "board_shortcut"
+          ? c.target?.coverAsset?.id ?? undefined
+          : undefined,
+    portalColorToken:
+      c.kind === "board_portal"
+        ? c.target.colorToken
+        : c.kind === "board_shortcut"
+          ? c.target?.colorToken ?? undefined
+          : undefined,
+    portalSymbol:
+      c.kind === "board_portal"
+        ? c.target.symbol
+        : c.kind === "board_shortcut"
+          ? c.target?.symbol ?? undefined
+          : undefined,
     aliasLocal: c.kind === "filesystem_alias" ? c.local : undefined,
     groupTitle: c.kind === "group" ? c.title : undefined,
     groupColorToken: c.kind === "group" ? c.colorToken : undefined,
@@ -336,6 +364,7 @@ function App() {
     toCardId: c.toCardId,
     colorToken: c.colorToken,
     arrowEnds: c.arrowEnds,
+    label: c.label,
   })), [state.connectors]);
 
 
@@ -432,11 +461,13 @@ function App() {
     handleCopySourceUrl,
     handleCopyBoardLink,
     handleCopySelectionImages,
+    handleCopyCards,
     handleCopySelection,
   } = useCopyActions({
     contextMenu,
     selection: state.selection,
     cards: state.cards,
+    connectors: state.connectors,
     board,
     gateway,
     dispatch,
@@ -504,10 +535,19 @@ function App() {
   }, []);
 
 
-  const { handleSetCoverFromClipboard, handleChooseCover, handleRemoveCover } = useBoardCover({
+  const {
+    handleSetCoverFromClipboard,
+    handleChooseCover,
+    handleRemoveCover,
+    appearancePopover,
+    openAppearancePopover,
+    closeAppearancePopover,
+    handleChangeAppearance,
+  } = useBoardCover({
     contextMenu,
     cards: state.cards,
     gateway,
+    dispatcher,
     idGenerator,
     dispatch,
     cardWrites,
@@ -558,6 +598,8 @@ function App() {
     (cardId: string) => {
       const card = state.cards.find((c) => c.id === cardId);
       if (card?.kind === "board_portal") {
+        void navigateTo(card.target.id, { pushHistory: true, tabMode: "open" });
+      } else if (card?.kind === "board_shortcut" && card.target) {
         void navigateTo(card.target.id, { pushHistory: true, tabMode: "open" });
       }
     },
@@ -733,15 +775,45 @@ function App() {
                 <ContextMenu
                   x={contextMenu.x}
                   y={contextMenu.y}
-                  actions={[...groupActions.groupMenuActions(card), deleteAction]}
+                  actions={[
+                    {
+                      id: "copy-group",
+                      label: "Copy",
+                      onSelect: () =>
+                        handleCopyCards(state.selection.includes(card.id) ? state.selection : [card.id]),
+                      section: "copy",
+                      shortcut: "Mod+C",
+                    },
+                    {
+                      id: "copy-link",
+                      label: "Copy MySpace Link",
+                      onSelect: () => void handleCopyLink(),
+                      section: "copy",
+                    },
+                    ...groupActions.groupMenuActions(card),
+                    deleteAction,
+                  ]}
                   onClose={() => setContextMenu(null)}
                   footer={footer}
                 />
               );
             }
-            const actions: ContextMenuAction[] = [
-              { id: "copy-link", label: "Copy MySpace Link", onSelect: () => void handleCopyLink(), section: "copy" },
-            ];
+            const actions: ContextMenuAction[] = [];
+            if (isLinkCard || isFileCard) {
+              actions.push({
+                id: "copy-card",
+                label: "Copy",
+                onSelect: () => handleCopyCards(state.selection.includes(card.id) ? state.selection : [card.id]),
+                section: "copy",
+                shortcut: "Mod+C",
+              });
+            }
+            actions.push({
+              id: "copy-link",
+              label: "Copy MySpace Link",
+              onSelect: () => void handleCopyLink(),
+              section: "copy",
+            });
             if (isLinkCard) {
               actions.push({ id: "copy-url", label: "Copy URL", onSelect: () => void handleCopySourceUrl(), section: "copy" });
             }
@@ -788,6 +860,7 @@ function App() {
               actions.push(
                 { id: "duplicate", label: "Duplicate", onSelect: () => handleDuplicatePortal(card as BoardPortalDto), section: "board" },
                 { id: "create-shortcut", label: "Create Shortcut", onSelect: () => handleCreateShortcut(card as BoardPortalDto), section: "board" },
+                { id: "board-appearance", label: "Color & Icon…", onSelect: openAppearancePopover, section: "cover" },
                 { id: "set-cover-clipboard", label: "Set Cover from Clipboard", onSelect: () => void handleSetCoverFromClipboard(), section: "cover" },
                 { id: "choose-cover", label: "Choose Cover…", onSelect: () => void handleChooseCover(), section: "cover" },
               );
@@ -796,12 +869,20 @@ function App() {
               }
             }
             if (isShortcut && (card as BoardShortcutDto).target !== null) {
-              actions.push({
-                id: "create-shortcut",
-                label: "Create Shortcut",
-                onSelect: () => handleCreateShortcut(card as BoardShortcutDto),
-                section: "board",
-              });
+              actions.push(
+                {
+                  id: "create-shortcut",
+                  label: "Create Shortcut",
+                  onSelect: () => handleCreateShortcut(card as BoardShortcutDto),
+                  section: "board",
+                },
+                {
+                  id: "board-appearance",
+                  label: "Color & Icon…",
+                  onSelect: openAppearancePopover,
+                  section: "cover",
+                },
+              );
             }
             if (state.selection.length > 0) {
               actions.push({
@@ -830,6 +911,19 @@ function App() {
             actions={connectorActions.connectorMenuActions}
             onClose={connectorActions.closeConnectorMenu}
             testId="connector-context-menu"
+          />
+        )}
+        {appearancePopover && (
+          <BoardAppearancePopover
+            x={appearancePopover.x}
+            y={appearancePopover.y}
+            title={appearancePopover.title}
+            colorToken={appearancePopover.colorToken}
+            symbol={appearancePopover.symbol}
+            coverAsset={appearancePopover.coverAsset}
+            onChangeAppearance={(next) => void handleChangeAppearance(next)}
+            onRemoveCover={() => void handleRemoveCover(appearancePopover.boardId)}
+            onClose={closeAppearancePopover}
           />
         )}
         {paneContextMenu && (
@@ -977,6 +1071,7 @@ function App() {
             viewport={viewport}
             viewportResetToken={boardOpenRevision}
             editingCardId={state.editingCardId}
+            editingConnectorId={connectorActions.editingConnectorId}
             focusRequest={search.focusRequest}
             highlightQuery={search.highlightQuery}
             onScreenToFlowReady={(fn) => {
@@ -1001,6 +1096,9 @@ function App() {
               onConnectorCreate: connectorActions.handleConnectorCreate,
               onConnectorSelectionChanged: connectorActions.handleConnectorSelectionChanged,
               onConnectorContextMenu: connectorActions.handleConnectorContextMenu,
+              onConnectorDoubleClick: connectorActions.handleConnectorDoubleClick,
+              onConnectorLabelCommit: connectorActions.handleConnectorLabelCommit,
+              onConnectorLabelCancel: connectorActions.handleConnectorLabelCancel,
               // Double-click on the empty canvas creates a note directly, top-left
               // corner at the click point, and opens it for editing (todo.md №19,
               // Milanote-style — corrects №10, which routed this through a menu).

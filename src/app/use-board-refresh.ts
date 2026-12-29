@@ -42,19 +42,25 @@ export function useBoardRefresh(deps: BoardRefreshDeps) {
 
   const handleWorkspaceUndo = useCallback(async () => {
     try {
-      if (await dispatcher.undo()) await reloadCurrentBoard();
+      if (await dispatcher.undo()) {
+        await reloadCurrentBoard();
+        loadQuickBoards();
+      }
     } catch (error) {
       dispatch({ type: "failed", message: errorMessage(error) });
     }
-  }, [dispatcher, reloadCurrentBoard, dispatch]);
+  }, [dispatcher, reloadCurrentBoard, loadQuickBoards, dispatch]);
 
   const handleWorkspaceRedo = useCallback(async () => {
     try {
-      if (await dispatcher.redo()) await reloadCurrentBoard();
+      if (await dispatcher.redo()) {
+        await reloadCurrentBoard();
+        loadQuickBoards();
+      }
     } catch (error) {
       dispatch({ type: "failed", message: errorMessage(error) });
     }
-  }, [dispatcher, reloadCurrentBoard, dispatch]);
+  }, [dispatcher, reloadCurrentBoard, loadQuickBoards, dispatch]);
 
   // Detect external (agent / second instance) writes (P1.6). Every 3 s poll the
   // open board's `get_board_change_seq`: reload the board only when another

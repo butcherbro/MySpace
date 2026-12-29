@@ -1,0 +1,188 @@
+.board-appearance-popover {
+  position: fixed;
+  z-index: 1000;
+  width: 268px;
+  max-width: calc(100vw - 16px);
+  background: var(--paper-raised);
+  border: 1px solid var(--edge-subtle);
+  border-radius: var(--radius-menu);
+  box-shadow: var(--shadow-menu);
+  padding: 12px;
+  font: 400 13px/1.35 var(--font-ui);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.board-appearance-popover__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+}
+
+.board-appearance-popover__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.board-appearance-popover__meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.board-appearance-popover__title {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.board-appearance-popover__subtitle {
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
+.board-appearance-popover__cover-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--desk) 70%, transparent);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.board-appearance-popover__link-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  font: 500 11px/1.2 var(--font-ui);
+  color: var(--ink);
+  text-decoration: underline;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.board-appearance-popover__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.board-appearance-popover__label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.board-appearance-popover__swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.board-appearance-popover__swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--swatch-color);
+  cursor: pointer;
+  padding: 0;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.28);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.board-appearance-popover__swatch:hover {
+  transform: scale(1.06);
+}
+
+.board-appearance-popover__swatch--active {
+  box-shadow:
+    0 0 0 2px var(--paper-raised),
+    0 0 0 4px var(--ink);
+}
+
+.board-appearance-popover__symbols {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.board-appearance-popover__symbol-chip {
+  height: 30px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--edge-subtle);
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 14px/1 var(--font-ui);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+}
+
+.board-appearance-popover__symbol-chip--auto {
+  grid-column: span 2;
+  font-size: 12px;
+}
+
+.board-appearance-popover__symbol-chip:hover {
+  background: color-mix(in srgb, var(--desk) 60%, transparent);
+}
+
+.board-appearance-popover__symbol-chip--active {
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, var(--paper));
+  font-weight: 600;
+}
+
+.board-appearance-popover__custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.board-appearance-popover__input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--edge-subtle);
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 13px/1 var(--font-ui);
+}
+
+.board-appearance-popover__input:focus {
+  outline: none;
+  border-color: var(--ink-secondary);
+}
+
+.board-appearance-popover__apply {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--edge-subtle);
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 12px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+.board-appearance-popover__apply:hover {
+  background: color-mix(in srgb, var(--desk) 60%, transparent);
+}
