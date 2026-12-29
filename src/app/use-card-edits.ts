@@ -59,6 +59,8 @@ export interface CardEditsOptions {
   cardWrites: CardWrites;
   queueRef: RefObject<MutationQueue>;
   cardsRef: RefObject<CardDto[]>;
+  /** Optional ref to the currently open board, used as fallback placement if a card was deleted externally. */
+  boardRef?: RefObject<{ id: string } | null>;
   dispatcher: CommandDispatcher;
   idGenerator: IdGenerator;
   /** Saves an error report with details the banner does not show. */
@@ -76,10 +78,26 @@ export interface CardEditsController {
     document: unknown,
     options?: DocumentSaveOptions,
   ) => Promise<void | DocumentSaveConflict>;
-  handleUpdateImageCaption: (id: string, document: unknown, options?: DocumentSaveOptions) => Promise<void>;
-  handleFinalizeImageCaption: (id: string, document: unknown, options?: DocumentSaveOptions) => Promise<void>;
-  handleUpdateEmbedDescription: (id: string, document: unknown, options?: DocumentSaveOptions) => Promise<void>;
-  handleFinalizeEmbedDescription: (id: string, document: unknown, options?: DocumentSaveOptions) => Promise<void>;
+  handleUpdateImageCaption: (
+    id: string,
+    document: unknown,
+    options?: DocumentSaveOptions,
+  ) => Promise<void | DocumentSaveConflict>;
+  handleFinalizeImageCaption: (
+    id: string,
+    document: unknown,
+    options?: DocumentSaveOptions,
+  ) => Promise<void | DocumentSaveConflict>;
+  handleUpdateEmbedDescription: (
+    id: string,
+    document: unknown,
+    options?: DocumentSaveOptions,
+  ) => Promise<void | DocumentSaveConflict>;
+  handleFinalizeEmbedDescription: (
+    id: string,
+    document: unknown,
+    options?: DocumentSaveOptions,
+  ) => Promise<void | DocumentSaveConflict>;
   handleResizeNote: (id: string, width: number, height: number, options?: ResizeOptions) => void;
 }
 
@@ -99,6 +117,23 @@ function acknowledgeCorrupt(options?: DocumentSaveOptions): { acknowledgeCorrupt
 /** The banner after a note's text went to a conflict copy. */
 const NOTE_CONFLICT_MESSAGE =
   "This note was changed elsewhere while you were editing it. Your text was saved next to it as a \"Conflict copy\" note.";
+
+/** The banner when a card was deleted externally while its text was being edited. */
+const CARD_DELETED_CONFLICT_MESSAGE =
+  "This card was deleted elsewhere while you were editing it. Your text was saved as a \"Conflict copy\" note.";
+
+/** The banner after an image caption or link description went to a conflict copy note. */
+const CAPTION_CONFLICT_MESSAGE =
+  "This caption was changed elsewhere while you were editing it. Your text was saved next to it as a \"Conflict copy\" note.";
+const DESCRIPTION_CONFLICT_MESSAGE =
+  "This link description was changed elsewhere while you were editing it. Your text was saved next to it as a \"Conflict copy\" note.";
+
+function isNotFoundError(e: unknown): boolean {
+  if (typeof e === "object" && e !== null && (e as { code?: unknown }).code === "not_found") {
+    return true;
+  }
+  return /^not[ _]found\b|\bnot found:/i.test(errorMessage(e));
+}
 
 /** The banner when the conflict copy could not be created; the text itself goes to the error report. */
 const CONFLICT_COPY_FAILED_MESSAGE =
@@ -121,10 +156,17 @@ interface CopyFailure {
   reported: unknown;
 }
 
+/** Spatial anchor for placing a `"Conflict copy"` note next to any card kind. */
+interface CopyAnchor {
+  boardId: string;
+  frame: CardDto["frame"];
+  zIndex: number;
+}
+
 /** What `createConflictCopy` needs. */
 interface CopyRequest {
   /** The copy goes right of this card, on its board. */
-  beside: NoteCardDto;
+  beside: CopyAnchor;
   colorToken: string;
   /** The text the copy holds. */
   mine: unknown;
@@ -167,7 +209,20 @@ function displayUrl(raw: string): string {
 }
 
 export function useCardEdits(deps: CardEditsOptions): CardEditsController {
-  const { gateway, dispatch, cardWrites, queueRef, cardsRef, dispatcher, idGenerator, recordErrorReport } = deps;
+  const { gateway, dispatch, cardWrites, queueRef, cardsRef, boardRef, dispatcher, idGenerator, recordErrorReport } = deps;
+
+  // Последняя известная геометрия/доска карточек, в которых шла правка: если
+  // другой процесс/устройство удалил карточку до сброса черновика (unmount-flush),
+  // текст пользователя всё равно спасается в «Conflict copy» на её доске.
+  const seenAnchorsRef = useRef(new Map<string, CopyAnchor & { colorToken: string }>());
+  const rememberCardAnchor = useCallback((card: CardDto) => {
+    seenAnchorsRef.current.set(card.id, {
+      boardId: card.boardId,
+      frame: card.frame,
+      zIndex: card.zIndex,
+      colorToken: card.kind === "note" ? card.colorToken : "default",
+    });
+  }, []);
 
   // Открытые сессии правки текста по id карточки. Сессия открывается первой
   // записью (автосейв или сразу finalize) и закрывается успешным finalize, так
@@ -415,6 +470,100 @@ export function useCardEdits(deps: CardEditsOptions): CardEditsController {
     [cardWrites, cardsRef, createConflictCopy, dispatch, recordErrorReport, writeToCopy],
   );
 
+  // Спасает набранный текст карточки (заметки, подписи картинки или описания
+  // ссылки), которую удалили на другом устройстве во время набора, в новую
+  // заметку «Conflict copy».
+  const rescueDeletedCardText = useCallback(
+    async (
+      id: string,
+      anchor: CopyAnchor & { colorToken: string },
+      base: unknown,
+      document: unknown,
+      options: DocumentSaveOptions | undefined,
+      finalize: boolean,
+    ): Promise<DocumentSaveConflict> => {
+      textSessionsRef.current.delete(id);
+      const lineage = options?.draft;
+      const latest = () => (lineage ? lineage.latest : document);
+      const mine = latest();
+      const copy = await createConflictCopy({
+        beside: anchor,
+        colorToken: anchor.colorToken,
+        mine,
+        latest,
+        key: lineage ?? anchor,
+        finalize,
+      });
+      if (cardsRef.current.some((c) => c.id === id)) {
+        cardWrites.apply({ type: "cardsRemoved", ids: [id] });
+      }
+      cardWrites.apply({ type: "cardAdded", card: copy });
+      const conflict: DocumentSaveConflict = {
+        stored: base,
+        copyId: copy.id,
+        editingMovedTo: null,
+      };
+      if (lineage) {
+        const settled: SettledConflict = { conflict, copyId: copy.id, written: mine, revision: copy.revision };
+        settledConflictsRef.current.set(lineage, settled);
+        await writeToCopy(lineage, settled, finalize).catch(() => {});
+      }
+      dispatch({ type: "failed", message: CARD_DELETED_CONFLICT_MESSAGE, outlivesBoardSwitch: true });
+      return conflict;
+    },
+    [cardWrites, cardsRef, createConflictCopy, dispatch, writeToCopy],
+  );
+
+  // Конфликт текста у подписи картинки или описания ссылки: чужая версия
+  // остаётся на самой карточке, а текст пользователя сохраняется в заметку
+  // «Conflict copy» справа от неё.
+  const settleAuxiliaryTextConflict = useCallback(
+    async (
+      held: ImageCardDto | EmbedCardDto,
+      storedCard: ImageCardDto | EmbedCardDto,
+      storedDoc: unknown,
+      document: unknown,
+      options: DocumentSaveOptions | undefined,
+      finalize: boolean,
+      bannerMessage: string,
+    ): Promise<DocumentSaveConflict> => {
+      textSessionsRef.current.delete(held.id);
+      const lineage = options?.draft;
+      const latest = () => (lineage ? lineage.latest : document);
+      const showStored = () => {
+        if (storedCard !== held) cardWrites.apply({ type: "cardStored", id: held.id, card: storedCard });
+      };
+      if (sameDocument(latest(), storedDoc)) {
+        showStored();
+        return { stored: storedDoc, copyId: null, editingMovedTo: null };
+      }
+      const mine = latest();
+      const copy = await createConflictCopy({
+        beside: storedCard,
+        colorToken: "default",
+        mine,
+        latest,
+        key: lineage ?? held,
+        finalize,
+      });
+      showStored();
+      cardWrites.apply({ type: "cardAdded", card: copy });
+      const conflict: DocumentSaveConflict = {
+        stored: storedDoc,
+        copyId: copy.id,
+        editingMovedTo: null,
+      };
+      if (lineage) {
+        const settled: SettledConflict = { conflict, copyId: copy.id, written: mine, revision: copy.revision };
+        settledConflictsRef.current.set(lineage, settled);
+        await writeToCopy(lineage, settled, finalize).catch(() => {});
+      }
+      dispatch({ type: "failed", message: bannerMessage, outlivesBoardSwitch: true });
+      return conflict;
+    },
+    [cardWrites, createConflictCopy, dispatch, writeToCopy],
+  );
+
   // Запись текста заметки. Отказ `stale_revision` разбираем здесь, а не
   // перезагрузкой доски: решает сохранённый текст, а не ревизия.
   const writeNoteText = useCallback(
@@ -430,9 +579,37 @@ export function useCardEdits(deps: CardEditsOptions): CardEditsController {
       try {
         return await write(note.revision);
       } catch (e) {
+        if (options?.base !== undefined && isNotFoundError(e)) {
+          const latestDoc = options.draft ? options.draft.latest : document;
+          if (!sameDocument(latestDoc, base)) {
+            return rescueDeletedCardText(
+              note.id,
+              { boardId: note.boardId, frame: note.frame, zIndex: note.zIndex, colorToken: note.colorToken },
+              base,
+              document,
+              options,
+              finalize,
+            );
+          }
+        }
         if (options?.base === undefined || !isStaleRevisionError(e)) throw e;
         markStaleRevisionHandled(e);
-        const card = await gateway.readCard(note.id);
+        let card: CardDto;
+        try {
+          card = await gateway.readCard(note.id);
+        } catch (readErr) {
+          if (isNotFoundError(readErr) && !sameDocument(options.draft ? options.draft.latest : document, base)) {
+            return rescueDeletedCardText(
+              note.id,
+              { boardId: note.boardId, frame: note.frame, zIndex: note.zIndex, colorToken: note.colorToken },
+              base,
+              document,
+              options,
+              finalize,
+            );
+          }
+          throw readErr;
+        }
         if (card.kind !== "note") throw e;
         const stored: NoteCardDto = { ...card, documentJson: normalizeDocument(card.documentJson) };
         if (!sameDocument(stored.documentJson, base)) {
@@ -444,14 +621,17 @@ export function useCardEdits(deps: CardEditsOptions): CardEditsController {
         return write(stored.revision);
       }
     },
-    [gateway, cardWrites, settleNoteConflict],
+    [gateway, cardWrites, settleNoteConflict, rescueDeletedCardText],
   );
 
   /**
    * The part of a note save both handlers share: a draft whose conflict is
    * settled writes into its copy; a draft whose base is no longer the held
-   * text makes a copy; otherwise the text is written. `undefined`: the note is
-   * gone, or the caller goes on (finalize may convert it to a link first).
+   * text makes a copy; otherwise the text is written. When the note vanished
+   * from `cardsRef` mid-edit (moved to another board/Unsorted or trashed on
+   * another device), a dirty draft probes `readCard`: it updates the moved note
+   * directly if unedited elsewhere, or rescues the user's text into a
+   * `"Conflict copy"` note if edited or deleted.
    */
   const judgeNoteSave = useCallback(
     async (
@@ -467,10 +647,46 @@ export function useCardEdits(deps: CardEditsOptions): CardEditsController {
       const settled = lineage ? settledConflictsRef.current.get(lineage) : undefined;
       if (lineage && settled) return writeToCopy(lineage, settled, finalize);
       const note = cardsRef.current.find((n): n is NoteCardDto => n.kind === "note" && n.id === id);
-      if (!note) return undefined;
+      if (note) rememberCardAnchor(note);
       // База — последний подтверждённый этим клиентом документ на момент, когда
       // сохранение дошло до очереди, а не когда его поставили.
       const base = options?.base?.();
+      if (!note) {
+        if (options?.base === undefined) return undefined;
+        const latestDoc = lineage ? lineage.latest : document;
+        if (sameDocument(latestDoc, base)) return undefined;
+        const remembered = seenAnchorsRef.current.get(id);
+        const fallbackBoardId = remembered?.boardId ?? boardRef?.current?.id ?? null;
+        try {
+          const remote = await gateway.readCard(id);
+          if (remote.kind !== "note") return undefined;
+          const stored: NoteCardDto = { ...remote, documentJson: normalizeDocument(remote.documentJson) };
+          if (sameDocument(stored.documentJson, base)) {
+            await gateway.updateNote({
+              id,
+              expectedRevision: stored.revision,
+              documentJson: latestDoc,
+              ...acknowledgeCorrupt(options),
+            });
+            options.confirmed?.(latestDoc);
+            return undefined;
+          }
+          // Перенесли И переписали на другом устройстве — не открываем правку на чужой доске.
+          const sameOpenBoard = stored.boardId === boardRef?.current?.id;
+          return settleNoteConflict(stored, stored, latestDoc, options, finalize || !sameOpenBoard);
+        } catch (readErr) {
+          if (isNotFoundError(readErr) && fallbackBoardId !== null) {
+            const anchor = remembered ?? {
+              boardId: fallbackBoardId,
+              frame: { x: 40, y: 40, width: 240, height: 120 },
+              zIndex: 0,
+              colorToken: "default",
+            };
+            return rescueDeletedCardText(id, anchor, base, latestDoc, options, finalize);
+          }
+          throw readErr;
+        }
+      }
       if (
         options?.base !== undefined &&
         !sameDocument(note.documentJson, base) &&
@@ -480,7 +696,7 @@ export function useCardEdits(deps: CardEditsOptions): CardEditsController {
       }
       return { note, base };
     },
-    [cardsRef, settleNoteConflict, writeToCopy],
+    [cardsRef, boardRef, gateway, rememberCardAnchor, rescueDeletedCardText, settleNoteConflict, writeToCopy],
   );
 
   const closeTextSession = useCallback(
@@ -575,22 +791,83 @@ export function useCardEdits(deps: CardEditsOptions): CardEditsController {
   );
 
   const saveImageCaption = useCallback(
-    (id: string, document: unknown, options: DocumentSaveOptions | undefined, finalize: boolean): Promise<void> => {
-      return queueRef.current.run(async () => {
+    (
+      id: string,
+      document: unknown,
+      options: DocumentSaveOptions | undefined,
+      finalize: boolean,
+    ): Promise<void | DocumentSaveConflict> => {
+      return queueRef.current.run(async (): Promise<void | DocumentSaveConflict> => {
+        if (typeof document !== "object" || document === null || (document as { type?: unknown }).type !== "doc") {
+          throw new Error("Image caption is not a valid document");
+        }
+        const lineage = options?.draft;
+        const settled = lineage ? settledConflictsRef.current.get(lineage) : undefined;
+        if (lineage && settled) return writeToCopy(lineage, settled, finalize);
+
         const image = cardsRef.current.find(
           (c): c is ImageCardDto => c.kind === "image" && c.id === id,
         );
         if (!image) return;
-        if (typeof document !== "object" || document === null || (document as { type?: unknown }).type !== "doc") {
-          throw new Error("Image caption is not a valid document");
+        rememberCardAnchor(image);
+        const base = options?.base?.();
+        if (options?.base !== undefined && !sameDocument(image.captionJson, base)) {
+          return settleAuxiliaryTextConflict(
+            image,
+            image,
+            image.captionJson,
+            document,
+            options,
+            finalize,
+            CAPTION_CONFLICT_MESSAGE,
+          );
         }
+
         openTextSession(id, "image", image.captionJson, image.corrupt);
-        const receipt = await gateway.updateImageCaption({
-          id,
-          expectedRevision: image.revision,
-          captionJson: document,
-          ...acknowledgeCorrupt(options),
-        });
+        const write = (expectedRevision: number) =>
+          gateway.updateImageCaption({
+            id,
+            expectedRevision,
+            captionJson: document,
+            ...acknowledgeCorrupt(options),
+          });
+        let receipt: TextReceipt;
+        try {
+          receipt = await write(image.revision);
+        } catch (e) {
+          if (options?.base !== undefined && isNotFoundError(e)) {
+            const latestDoc = lineage ? lineage.latest : document;
+            if (!sameDocument(latestDoc, base)) {
+              return rescueDeletedCardText(
+                image.id,
+                { boardId: image.boardId, frame: image.frame, zIndex: image.zIndex, colorToken: "default" },
+                base,
+                document,
+                options,
+                finalize,
+              );
+            }
+          }
+          if (options?.base === undefined || !isStaleRevisionError(e)) throw e;
+          markStaleRevisionHandled(e);
+          const card = await gateway.readCard(id);
+          if (card.kind !== "image") throw e;
+          const storedDoc = normalizeDocument(card.captionJson);
+          const stored: ImageCardDto = { ...card, captionJson: storedDoc };
+          if (!sameDocument(storedDoc, base)) {
+            return settleAuxiliaryTextConflict(
+              image,
+              stored,
+              storedDoc,
+              document,
+              options,
+              finalize,
+              CAPTION_CONFLICT_MESSAGE,
+            );
+          }
+          cardWrites.apply({ type: "cardStored", id, card: stored });
+          receipt = await write(stored.revision);
+        }
         cardWrites.apply({
           type: "imageCaptionUpdated",
           id,
@@ -601,11 +878,23 @@ export function useCardEdits(deps: CardEditsOptions): CardEditsController {
         options?.confirmed?.(document);
         if (finalize) closeTextSession(id, document);
       }).catch((e) => {
-        dispatch({ type: "failed", message: errorMessage(e) });
+        dispatch(failedAction(e));
         throw e;
       });
     },
-    [gateway, dispatch, cardWrites, queueRef, cardsRef, openTextSession, closeTextSession],
+    [
+      gateway,
+      dispatch,
+      cardWrites,
+      queueRef,
+      cardsRef,
+      openTextSession,
+      closeTextSession,
+      rememberCardAnchor,
+      rescueDeletedCardText,
+      settleAuxiliaryTextConflict,
+      writeToCopy,
+    ],
   );
 
   const handleUpdateImageCaption = useCallback(
@@ -619,22 +908,83 @@ export function useCardEdits(deps: CardEditsOptions): CardEditsController {
   );
 
   const saveEmbedDescription = useCallback(
-    (id: string, document: unknown, options: DocumentSaveOptions | undefined, finalize: boolean): Promise<void> => {
-      return queueRef.current.run(async () => {
+    (
+      id: string,
+      document: unknown,
+      options: DocumentSaveOptions | undefined,
+      finalize: boolean,
+    ): Promise<void | DocumentSaveConflict> => {
+      return queueRef.current.run(async (): Promise<void | DocumentSaveConflict> => {
+        if (typeof document !== "object" || document === null || (document as { type?: unknown }).type !== "doc") {
+          throw new Error("Link description is not a valid document");
+        }
+        const lineage = options?.draft;
+        const settled = lineage ? settledConflictsRef.current.get(lineage) : undefined;
+        if (lineage && settled) return writeToCopy(lineage, settled, finalize);
+
         const embed = cardsRef.current.find(
           (c): c is EmbedCardDto => c.kind === "embed" && c.id === id,
         );
         if (!embed) return;
-        if (typeof document !== "object" || document === null || (document as { type?: unknown }).type !== "doc") {
-          throw new Error("Link description is not a valid document");
+        rememberCardAnchor(embed);
+        const base = options?.base?.();
+        if (options?.base !== undefined && !sameDocument(embed.descriptionJson, base)) {
+          return settleAuxiliaryTextConflict(
+            embed,
+            embed,
+            embed.descriptionJson,
+            document,
+            options,
+            finalize,
+            DESCRIPTION_CONFLICT_MESSAGE,
+          );
         }
+
         openTextSession(id, "embed", embed.descriptionJson, embed.corrupt);
-        const receipt = await gateway.updateEmbedDescription({
-          id,
-          expectedRevision: embed.revision,
-          descriptionJson: document,
-          ...acknowledgeCorrupt(options),
-        });
+        const write = (expectedRevision: number) =>
+          gateway.updateEmbedDescription({
+            id,
+            expectedRevision,
+            descriptionJson: document,
+            ...acknowledgeCorrupt(options),
+          });
+        let receipt: TextReceipt;
+        try {
+          receipt = await write(embed.revision);
+        } catch (e) {
+          if (options?.base !== undefined && isNotFoundError(e)) {
+            const latestDoc = lineage ? lineage.latest : document;
+            if (!sameDocument(latestDoc, base)) {
+              return rescueDeletedCardText(
+                embed.id,
+                { boardId: embed.boardId, frame: embed.frame, zIndex: embed.zIndex, colorToken: "default" },
+                base,
+                document,
+                options,
+                finalize,
+              );
+            }
+          }
+          if (options?.base === undefined || !isStaleRevisionError(e)) throw e;
+          markStaleRevisionHandled(e);
+          const card = await gateway.readCard(id);
+          if (card.kind !== "embed") throw e;
+          const storedDoc = normalizeDocument(card.descriptionJson);
+          const stored: EmbedCardDto = { ...card, descriptionJson: storedDoc };
+          if (!sameDocument(storedDoc, base)) {
+            return settleAuxiliaryTextConflict(
+              embed,
+              stored,
+              storedDoc,
+              document,
+              options,
+              finalize,
+              DESCRIPTION_CONFLICT_MESSAGE,
+            );
+          }
+          cardWrites.apply({ type: "cardStored", id, card: stored });
+          receipt = await write(stored.revision);
+        }
         cardWrites.apply({
           type: "embedDescriptionUpdated",
           id,
@@ -645,11 +995,23 @@ export function useCardEdits(deps: CardEditsOptions): CardEditsController {
         options?.confirmed?.(document);
         if (finalize) closeTextSession(id, document);
       }).catch((e) => {
-        dispatch({ type: "failed", message: errorMessage(e) });
+        dispatch(failedAction(e));
         throw e;
       });
     },
-    [gateway, dispatch, cardWrites, queueRef, cardsRef, openTextSession, closeTextSession],
+    [
+      gateway,
+      dispatch,
+      cardWrites,
+      queueRef,
+      cardsRef,
+      openTextSession,
+      closeTextSession,
+      rememberCardAnchor,
+      rescueDeletedCardText,
+      settleAuxiliaryTextConflict,
+      writeToCopy,
+    ],
   );
 
   const handleUpdateEmbedDescription = useCallback(

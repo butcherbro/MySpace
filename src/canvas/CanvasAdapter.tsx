@@ -247,23 +247,6 @@ export function CanvasAdapter({
   }, []);
 
   useEffect(() => {
-    const handleWindowKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") resetInterruptedMarquee();
-    };
-    const handleVisibilityChange = () => {
-      if (document.visibilityState !== "visible") resetInterruptedMarquee();
-    };
-    window.addEventListener("keydown", handleWindowKeyDown);
-    window.addEventListener("blur", resetInterruptedMarquee);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      window.removeEventListener("keydown", handleWindowKeyDown);
-      window.removeEventListener("blur", resetInterruptedMarquee);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, [resetInterruptedMarquee]);
-
-  useEffect(() => {
     viewportRef.current = viewport;
   }, [viewport]);
 
@@ -427,6 +410,74 @@ export function CanvasAdapter({
   };
 
   useEffect(() => cleanupWindowDragListeners, []);
+
+  const cardsLatestRef = useRef(cards);
+  useEffect(() => {
+    cardsLatestRef.current = cards;
+  }, [cards]);
+
+  // Прерванный жест (pointercancel, Cmd+Tab / blur, скрытие вкладки) очищает
+  // зависшую рамку выделения И активное перетаскивание группы/карточки, чтобы
+  // `groupDragRef` и сдвинутые члены группы не оставались «замороженными».
+  const cancelInterruptedGesture = useCallback(() => {
+    resetInterruptedMarquee();
+    if (draggingCardIdRef.current === null && groupDragRef.current === null) return;
+    if (windowDragMoveRef.current) {
+      window.removeEventListener("pointermove", windowDragMoveRef.current);
+      windowDragMoveRef.current = null;
+    }
+    if (windowDragUpRef.current) {
+      window.removeEventListener("pointerup", windowDragUpRef.current);
+      windowDragUpRef.current = null;
+    }
+    const draggedId = draggingCardIdRef.current;
+    draggingCardIdRef.current = null;
+    const groupDrag = groupDragRef.current;
+    groupDragRef.current = null;
+
+    if (groupDrag) {
+      if (groupDrag.members.size > 0 || groupDrag.dragged.size > 0) {
+        setNodes((prev) =>
+          prev.map((n) => {
+            const start = groupDrag.members.get(n.id) ?? groupDrag.dragged.get(n.id);
+            return start ? { ...n, position: start } : n;
+          }),
+        );
+      }
+    } else if (draggedId !== null) {
+      const savedById = new Map(cardsLatestRef.current.map((c) => [c.id, c.frame]));
+      setNodes((prev) =>
+        prev.map((n) => {
+          if (n.id !== draggedId && !selectedIdsRef.current.has(n.id)) return n;
+          const saved = savedById.get(n.id);
+          return saved ? { ...n, position: { x: saved.x, y: saved.y } } : n;
+        }),
+      );
+    }
+
+    if (highlightedPortalRef.current !== null) {
+      highlightedPortalRef.current = null;
+      eventsRef.current.onPortalHighlight?.(null);
+    }
+    eventsRef.current.onCardDragCancel?.();
+  }, [resetInterruptedMarquee]);
+
+  useEffect(() => {
+    const handleWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") cancelInterruptedGesture();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") cancelInterruptedGesture();
+    };
+    window.addEventListener("keydown", handleWindowKeyDown);
+    window.addEventListener("blur", cancelInterruptedGesture);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("keydown", handleWindowKeyDown);
+      window.removeEventListener("blur", cancelInterruptedGesture);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [cancelInterruptedGesture]);
 
   // Double-click window for the empty pane. React Flow v12 exposes only
   // `onPaneClick`; we fold two rapid clicks into a single `onPaneDoubleClick`.
@@ -947,7 +998,7 @@ export function CanvasAdapter({
       data-kind="desk"
       tabIndex={0}
       onKeyDown={handleCanvasKeyDown}
-      onPointerCancel={resetInterruptedMarquee}
+      onPointerCancel={cancelInterruptedGesture}
       style={{ width: "100%", height: "100%" }}
     >
       <ReactFlow

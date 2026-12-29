@@ -595,4 +595,36 @@ describe("useDocumentDraft", () => {
     expect(readDraftHandoff("card-1")).toBeUndefined();
     hook.unmount();
   });
+
+  it("does not fire onSaved for clean non-editing drafts during flushAllDrafts('finalize')", async () => {
+    const idleOnSaved = vi.fn();
+    const activeOnSaved = vi.fn();
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+
+    const idle = renderHook(() =>
+      useDocumentDraft({
+        id: "idle-note",
+        persistedDocument: emptyDoc,
+        onUpdate,
+        onSaved: idleOnSaved,
+        editing: false,
+      }),
+    );
+    const active = renderHook(() =>
+      useDocumentDraft({
+        id: "active-note",
+        persistedDocument: emptyDoc,
+        onUpdate,
+        onSaved: activeOnSaved,
+        editing: true,
+      }),
+    );
+
+    await act(async () => flushAllDrafts("finalize"));
+    expect(idleOnSaved).not.toHaveBeenCalled();
+    expect(activeOnSaved).toHaveBeenCalledTimes(1);
+
+    idle.unmount();
+    active.unmount();
+  });
 });

@@ -155,6 +155,8 @@ export interface CanvasEvents {
    *  Returns true when the drop was consumed (pinned to Quick Boards or moved
    *  to a portal), so the canvas must not also persist a plain reposition. */
   onCardDragEnd?(): boolean | void;
+  /** An in-flight card drag was aborted (pointercancel / window blur) without dropping. */
+  onCardDragCancel?(): void;
   /** Связь протянута от одной карточки к другой (никогда к самой себе). */
   onConnectorCreate?(e: ConnectorRequested): void;
   /** Изменился набор выделенных связей. */

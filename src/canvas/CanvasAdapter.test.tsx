@@ -999,6 +999,39 @@ describe("CanvasAdapter", () => {
       expect((onCardsMoved.mock.calls[2][0] as Moved).cards[0].group).toBeUndefined();
     });
 
+    it("restores group member positions and cancels the drag session on pointercancel or window blur", () => {
+      const onCardsMoved = vi.fn();
+      const onCardDragCancel = vi.fn();
+      const props = renderGroupCanvas({ onCardsMoved, onCardDragCancel });
+
+      act(() => props().onNodeDragStart?.(new MouseEvent("pointerdown"), { id: "g", position: { x: 0, y: 0 } }));
+      act(() =>
+        props().onNodeDrag?.({ clientX: 80, clientY: 60 } as unknown as MouseEvent, {
+          id: "g",
+          position: { x: 50, y: 30 },
+        }),
+      );
+      // Members moved along with the dragged group frame:
+      const movedNodes = reactFlowNodes[reactFlowNodes.length - 1];
+      expect(movedNodes.find((n) => n.id === "in")?.position).toEqual({
+        x: 70,
+        y: 70,
+      });
+
+      // Window blur aborts the gesture without persisting a move and snaps members back.
+      act(() => {
+        window.dispatchEvent(new Event("blur"));
+      });
+
+      expect(onCardDragCancel).toHaveBeenCalledTimes(1);
+      expect(onCardsMoved).not.toHaveBeenCalled();
+      const restoredNodes = reactFlowNodes[reactFlowNodes.length - 1];
+      expect(restoredNodes.find((n) => n.id === "in")?.position).toEqual({
+        x: 20,
+        y: 40,
+      });
+    });
+
     it("a selection drag with a group neither re-evaluates its members nor lets the moved frame take cards", () => {
       const onCardsMoved = vi.fn();
       const props = renderGroupCanvas({ onCardsMoved });

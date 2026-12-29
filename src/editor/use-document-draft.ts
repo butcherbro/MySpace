@@ -310,7 +310,7 @@ export function useDocumentDraft(opts: {
   const handleBlur = useCallback(() => {
     clearDebounce();
     if (corruptRef.current) {
-      onSaved?.();
+      if (editingRef.current !== false) onSaved?.();
       return;
     }
     if (handedOffRef.current) {
@@ -319,7 +319,7 @@ export function useDocumentDraft(opts: {
     }
     if (dirtyRef.current || needsFinalizeRef.current) {
       void finalize(draftRef.current);
-    } else {
+    } else if (editingRef.current !== false) {
       onSaved?.();
     }
   }, [finalize, onSaved, forwardToCopy, clearDebounce]);
@@ -338,7 +338,7 @@ export function useDocumentDraft(opts: {
       if (options?.force || dirtyRef.current || needsFinalizeRef.current) {
         return finalize(draftRef.current);
       }
-      onSaved?.();
+      if (editingRef.current !== false) onSaved?.();
       return Promise.resolve();
     },
     [finalize, onSaved, forwardToCopy, clearDebounce],

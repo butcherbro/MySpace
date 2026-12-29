@@ -76,6 +76,8 @@ export interface CrossBoardDragSession {
   onDragMove: (event: { cardId: string; clientX: number; clientY: number }) => void;
   /** Reads the gesture's outcome and clears it; the caller resolves the drop. */
   takeDragEnd: () => CrossBoardDragEnd;
+  /** Aborts an in-flight gesture (pointercancel / window blur) without committing a drop. */
+  cancelDrag: () => void;
   /** The resolver window pointer tracking calls once the target board opened. */
   setDragEndResolver: (resolver: (() => boolean) | null) => void;
 }
@@ -337,6 +339,19 @@ export function useCrossBoardDragSession(
     return unresolved;
   }, [cleanupWindowTracking, clearHoverTimer, screenToFlowRef]);
 
+  const cancelDrag = useCallback(() => {
+    cleanupWindowTracking();
+    clearHoverTimer();
+    dropTargetBoardIdRef.current = null;
+    overQuickBoardsRef.current = false;
+    lastDraggedCardIdRef.current = null;
+    draggedCardIdsRef.current = [];
+    dragRef.current = null;
+    setDropTargetBoardId(null);
+    setOverQuickBoards(false);
+    setDrag(null);
+  }, [cleanupWindowTracking, clearHoverTimer]);
+
   const setDragEndResolver = useCallback((resolver: (() => boolean) | null) => {
     dragEndResolverRef.current = resolver;
   }, []);
@@ -347,6 +362,7 @@ export function useCrossBoardDragSession(
     overQuickBoards,
     onDragMove,
     takeDragEnd,
+    cancelDrag,
     setDragEndResolver,
   };
 }
