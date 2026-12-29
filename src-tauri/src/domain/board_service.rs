@@ -8,13 +8,17 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::errors::WorkspaceError;
-use crate::domain::models::{CreateChildBoardInput, MoveBoardInput};
+use crate::domain::models::{CreateChildBoardInput, MoveBoardInput, SetBoardAppearanceInput};
 use crate::repositories::{connectors, immediate_tx};
 
 use super::super::db;
 
 /// The V1 board-identity palette tokens (deterministic, saturated, muted).
-const COLOR_TOKENS: &[&str] = &["terracotta", "moss", "sky", "sand", "ink"];
+pub const COLOR_TOKENS: &[&str] = &["terracotta", "moss", "sky", "sand", "ink"];
+
+/// Max Unicode scalar values allowed in a custom board symbol (covers multi-codepoint
+/// ZWJ emoji sequences and short 2–3 character monograms).
+pub const BOARD_SYMBOL_MAX_CHARS: usize = 8;
 
 /// Picks a deterministic `color_token` from the new board's id.
 fn deterministic_color_token(board_id: &str) -> &'static str {
@@ -341,6 +345,69 @@ pub fn set_board_cover(
 
     if changed == 0 {
         return Err(WorkspaceError::NotFound(board_id.to_string()));
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Updates a Board's fallback color token and/or custom symbol/icon. Like
+/// [`set_board_cover`], this updates the synced `meta` register and `change_seq`
+/// without bumping `boards.revision`.
+pub fn set_board_appearance(
+    conn: &mut Connection,
+    input: &SetBoardAppearanceInput,
+) -> Result<(), WorkspaceError> {
+    if input.color_token.is_none() && input.symbol.is_none() {
+        return Err(WorkspaceError::ConstraintViolation(
+            "set_board_appearance needs a color_token or symbol".into(),
+        ));
+    }
+    if let Some(color) = input.color_token.as_deref() {
+        if !COLOR_TOKENS.contains(&color) {
+            return Err(WorkspaceError::ConstraintViolation(format!(
+                "unknown board color: {color}"
+            )));
+        }
+    }
+    let normalized_symbol: Option<Option<String>> = match &input.symbol {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Some(None)
+            } else if trimmed.chars().count() > BOARD_SYMBOL_MAX_CHARS {
+                return Err(WorkspaceError::ConstraintViolation(format!(
+                    "board symbol must be at most {BOARD_SYMBOL_MAX_CHARS} characters"
+                )));
+            } else {
+                Some(Some(trimmed.to_string()))
+            }
+        }
+    };
+
+    let (set_symbol, symbol_val) = match &normalized_symbol {
+        Some(s) => (true, s.as_deref()),
+        None => (false, None),
+    };
+
+    let tx = immediate_tx(conn)?;
+    let changed = tx.execute(
+        "UPDATE boards
+         SET color_token = COALESCE(?1, color_token),
+             symbol = CASE WHEN ?2 THEN ?3 ELSE symbol END,
+             updated_at = ?4
+         WHERE id = ?5 AND deleted_at IS NULL",
+        params![
+            input.color_token,
+            set_symbol,
+            symbol_val,
+            db::migrations::now_millis(),
+            input.board_id,
+        ],
+    )?;
+    if changed == 0 {
+        return Err(WorkspaceError::NotFound(input.board_id.clone()));
     }
     tx.commit()?;
     Ok(())

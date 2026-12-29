@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import type { SetStateAction } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CommandDispatcher } from "../commands/command-dispatcher";
 import type { IdGenerator } from "../services/id-generator";
 import type { AssetDto, BoardPortalDto, QuickBoardDto, WorkspaceGateway } from "../services/workspace-gateway";
 import {
@@ -71,44 +72,60 @@ function quickBoard(overrides: Partial<QuickBoardDto> = {}): QuickBoardDto {
 
 function harness(
   overrides: {
-    contextMenu?: { cardId: string } | null;
+    contextMenu?: { cardId: string; x?: number; y?: number } | null;
     cards?: BoardCoverOptions["cards"];
     importClipboardImage?: ReturnType<typeof vi.fn>;
     setBoardCover?: ReturnType<typeof vi.fn>;
     importAsset?: ReturnType<typeof vi.fn>;
     removeBoardCover?: ReturnType<typeof vi.fn>;
+    setBoardAppearance?: ReturnType<typeof vi.fn>;
   } = {},
 ) {
   const importClipboardImage = overrides.importClipboardImage ?? vi.fn(async () => asset());
   const setBoardCover = overrides.setBoardCover ?? vi.fn(async () => undefined);
   const importAsset = overrides.importAsset ?? vi.fn(async () => asset());
   const removeBoardCover = overrides.removeBoardCover ?? vi.fn(async () => undefined);
+  const setBoardAppearance = overrides.setBoardAppearance ?? vi.fn(async () => undefined);
   const gateway = {
     importClipboardImage,
     setBoardCover,
     importAsset,
     removeBoardCover,
+    setBoardAppearance,
   } as unknown as WorkspaceGateway;
+  const dispatcher = new CommandDispatcher(gateway);
   const idGenerator: IdGenerator = { nextId: () => "generated-id" };
   const dispatch = vi.fn<(action: CurrentBoardAction) => void>();
   const setQuickBoards = vi.fn<(updater: SetStateAction<QuickBoardDto[]>) => void>();
   const cards = overrides.cards ?? [portal()];
-  const contextMenu = overrides.contextMenu === undefined ? { cardId: "portal-1" } : overrides.contextMenu;
+  const contextMenu =
+    overrides.contextMenu === undefined ? { cardId: "portal-1", x: 120, y: 140 } : overrides.contextMenu;
 
   const cardWrites = createCardWrites({ current: cards }, { current: [] }, dispatch);
 
   const { result } = renderHook(() =>
-    useBoardCover({ contextMenu, cards, gateway, idGenerator, dispatch, cardWrites, setQuickBoards }),
+    useBoardCover({
+      contextMenu,
+      cards,
+      gateway,
+      dispatcher,
+      idGenerator,
+      dispatch,
+      cardWrites,
+      setQuickBoards,
+    }),
   );
 
   return {
     result,
+    dispatcher,
     dispatch,
     setQuickBoards,
     importClipboardImage,
     setBoardCover,
     importAsset,
     removeBoardCover,
+    setBoardAppearance,
   };
 }
 
@@ -264,6 +281,56 @@ describe("useBoardCover", () => {
 
       expect(test.dispatch).toHaveBeenCalledWith({ type: "failed", message: "board not found" });
       expect(test.setQuickBoards).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("handleChangeAppearance", () => {
+    it("executes SetBoardAppearanceCommand with undo/redo and updates portal + quick boards", async () => {
+      const test = harness({
+        cards: [portal({ colorToken: "terracotta", symbol: null })],
+      });
+
+      act(() => {
+        test.result.current.openAppearancePopover();
+      });
+      expect(test.result.current.appearancePopover).toMatchObject({
+        boardId: "child-board-1",
+        colorToken: "terracotta",
+        symbol: null,
+        x: 120,
+        y: 140,
+      });
+
+      await act(async () => {
+        await test.result.current.handleChangeAppearance({
+          colorToken: "moss",
+          symbol: "🚀",
+        });
+      });
+
+      expect(test.setBoardAppearance).toHaveBeenCalledWith({
+        boardId: "child-board-1",
+        colorToken: "moss",
+        symbol: "🚀",
+      });
+      expect(test.dispatch).toHaveBeenCalledWith({
+        type: "boardAppearanceChanged",
+        boardId: "child-board-1",
+        colorToken: "moss",
+        symbol: "🚀",
+      });
+      const boards = appliedQuickBoards(
+        test.setQuickBoards,
+        [quickBoard({ colorToken: "terracotta", symbol: null })],
+      );
+      expect(boards).toEqual([quickBoard({ colorToken: "moss", symbol: "🚀" })]);
+
+      await test.dispatcher.undo();
+      expect(test.setBoardAppearance).toHaveBeenLastCalledWith({
+        boardId: "child-board-1",
+        colorToken: "terracotta",
+        symbol: null,
+      });
     });
   });
 });

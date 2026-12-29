@@ -52,6 +52,7 @@ import type {
   ReorderQuickBoardsInput,
   SaveViewportInput,
   SearchResultDto,
+  SetBoardAppearanceInput,
   SetBoardCoverInput,
   SetNoteColorInput,
   StartupFailure,
@@ -79,6 +80,7 @@ import { documentToPlainText, plainTextToDocument } from "../editor/document-cod
 import { fileNameFromPath } from "./platform-path";
 import { NOTE_COLOR_OPTIONS } from "../cards/note/note-color";
 import { GROUP_TITLE_MAX_CHARS } from "../cards/group/group-title";
+import { BOARD_COLOR_TOKENS, BOARD_SYMBOL_MAX_CHARS } from "../boards/board-appearance";
 
 /**
  * The rejection the Tauri gateway passes on for Rust's
@@ -1863,14 +1865,13 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       return Promise.reject(new Error("root board is protected"));
     }
     if (!this.quickBoards.some((q) => q.boardId === input.boardId)) {
-      const colorToken = "terracotta";
       this.quickBoards.push({
         boardId: input.boardId,
         title: board.title,
-        colorToken,
-        symbol: null,
+        colorToken: board.colorToken,
+        symbol: board.symbol,
         sortOrder: this.quickBoards.length,
-        coverAsset: null,
+        coverAsset: board.coverAsset,
       });
     }
     return Promise.resolve();
@@ -1921,12 +1922,13 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
   }
 
   setBoardCover(input: SetBoardCoverInput): Promise<void> {
+    const board = this.boards.get(input.boardId);
     const portal = this.snapshot.cards.find(
       (c): c is Extract<(typeof this.snapshot.cards)[number], { kind: "board_portal" }> =>
         c.kind === "board_portal" && c.target.id === input.boardId,
     );
-    if (!portal) return Promise.reject(new Error(`board not found: ${input.boardId}`));
-    portal.target.coverAsset = {
+    if (!board && !portal) return Promise.reject(new Error(`board not found: ${input.boardId}`));
+    const asset: AssetDto = {
       id: input.assetId,
       fileName: "cover.png",
       mimeType: "image/png",
@@ -1936,15 +1938,89 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       filePath: `${input.assetId}.png`,
       sha256: null,
     };
+    if (board) board.coverAsset = asset;
+    for (const card of this.snapshot.cards) {
+      if (card.kind === "board_portal" && card.target.id === input.boardId) {
+        card.target.coverAsset = asset;
+      } else if (card.kind === "board_shortcut" && card.target?.id === input.boardId) {
+        card.target.coverAsset = asset;
+      }
+    }
+    for (const qb of this.quickBoards) {
+      if (qb.boardId === input.boardId) qb.coverAsset = asset;
+    }
     return Promise.resolve();
   }
 
   removeBoardCover(boardId: string): Promise<void> {
-    const portal = this.snapshot.cards.find(
-      (c): c is Extract<(typeof this.snapshot.cards)[number], { kind: "board_portal" }> =>
-        c.kind === "board_portal" && c.target.id === boardId,
+    const board = this.boards.get(boardId);
+    if (board) board.coverAsset = null;
+    for (const card of this.snapshot.cards) {
+      if (card.kind === "board_portal" && card.target.id === boardId) {
+        card.target.coverAsset = null;
+      } else if (card.kind === "board_shortcut" && card.target?.id === boardId) {
+        card.target.coverAsset = null;
+      }
+    }
+    for (const qb of this.quickBoards) {
+      if (qb.boardId === boardId) qb.coverAsset = null;
+    }
+    return Promise.resolve();
+  }
+
+  setBoardAppearance(input: SetBoardAppearanceInput): Promise<void> {
+    if (input.colorToken === undefined && input.symbol === undefined) {
+      return Promise.reject(constraintViolation("set_board_appearance needs a color_token or symbol"));
+    }
+    if (
+      input.colorToken !== undefined &&
+      !(BOARD_COLOR_TOKENS as readonly string[]).includes(input.colorToken)
+    ) {
+      return Promise.reject(constraintViolation(`unknown board color: ${input.colorToken}`));
+    }
+    let normalizedSymbol: string | null | undefined = undefined;
+    if (input.symbol !== undefined) {
+      if (input.symbol === null) {
+        normalizedSymbol = null;
+      } else {
+        const trimmed = input.symbol.trim();
+        if (trimmed.length === 0) {
+          normalizedSymbol = null;
+        } else if (Array.from(trimmed).length > BOARD_SYMBOL_MAX_CHARS) {
+          return Promise.reject(
+            constraintViolation(`board symbol must be at most ${BOARD_SYMBOL_MAX_CHARS} characters`),
+          );
+        } else {
+          normalizedSymbol = trimmed;
+        }
+      }
+    }
+    const board = this.boards.get(input.boardId);
+    const hasPortal = this.snapshot.cards.some(
+      (c) => c.kind === "board_portal" && c.target.id === input.boardId,
     );
-    if (portal) portal.target.coverAsset = null;
+    if (!board && !hasPortal) {
+      return Promise.reject({ code: "not_found", message: input.boardId });
+    }
+    if (board) {
+      if (input.colorToken !== undefined) board.colorToken = input.colorToken;
+      if (normalizedSymbol !== undefined) board.symbol = normalizedSymbol;
+    }
+    for (const card of this.snapshot.cards) {
+      if (card.kind === "board_portal" && card.target.id === input.boardId) {
+        if (input.colorToken !== undefined) card.target.colorToken = input.colorToken;
+        if (normalizedSymbol !== undefined) card.target.symbol = normalizedSymbol;
+      } else if (card.kind === "board_shortcut" && card.target?.id === input.boardId) {
+        if (input.colorToken !== undefined) card.target.colorToken = input.colorToken;
+        if (normalizedSymbol !== undefined) card.target.symbol = normalizedSymbol;
+      }
+    }
+    for (const qb of this.quickBoards) {
+      if (qb.boardId === input.boardId) {
+        if (input.colorToken !== undefined) qb.colorToken = input.colorToken;
+        if (normalizedSymbol !== undefined) qb.symbol = normalizedSymbol;
+      }
+    }
     return Promise.resolve();
   }
 

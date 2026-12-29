@@ -98,6 +98,8 @@ export function canvasNodeInputsEqual(a: CanvasCard, b: CanvasCard): boolean {
     a.targetBoardId === b.targetBoardId &&
     a.portalTitle === b.portalTitle &&
     a.portalCoverAssetId === b.portalCoverAssetId &&
+    a.portalColorToken === b.portalColorToken &&
+    a.portalSymbol === b.portalSymbol &&
     a.aliasLocal === b.aliasLocal &&
     a.groupTitle === b.groupTitle &&
     a.groupColorToken === b.groupColorToken &&

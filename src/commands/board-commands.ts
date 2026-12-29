@@ -221,3 +221,39 @@ export class MoveSelectionCommand
     await gateway.undoMoveSelection(this.receipt);
   }
 }
+
+export interface BoardAppearanceSnapshot {
+  colorToken: string;
+  symbol: string | null;
+}
+
+/** Updates a board's fallback color token and symbol/icon. `undo` restores the previous pair. */
+export class SetBoardAppearanceCommand implements WorkspaceCommand {
+  id: string;
+  label = "Change board appearance";
+
+  constructor(
+    id: string,
+    private boardId: string,
+    private next: BoardAppearanceSnapshot,
+    private prev: BoardAppearanceSnapshot,
+  ) {
+    this.id = id;
+  }
+
+  async execute(gateway: WorkspaceGateway): Promise<void> {
+    await gateway.setBoardAppearance({
+      boardId: this.boardId,
+      colorToken: this.next.colorToken,
+      symbol: this.next.symbol,
+    });
+  }
+
+  async undo(gateway: WorkspaceGateway): Promise<void> {
+    await gateway.setBoardAppearance({
+      boardId: this.boardId,
+      colorToken: this.prev.colorToken,
+      symbol: this.prev.symbol,
+    });
+  }
+}

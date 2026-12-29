@@ -49,6 +49,7 @@ import { useViewportController } from "./state/use-viewport-controller";
 import { BoardBreadcrumbs } from "./navigation/BoardBreadcrumbs";
 import { BoardTabs } from "./navigation/BoardTabs";
 import { QuickBoardsRail } from "./navigation/QuickBoardsRail";
+import { BoardAppearancePopover } from "./boards/BoardAppearancePopover";
 import { UndoRedoControls } from "./navigation/UndoRedoControls";
 import { UnsortedPanel } from "./navigation/UnsortedPanel";
 import { MutationQueue } from "./persistence/entity-write-queue";
@@ -339,6 +340,18 @@ function App() {
         : c.kind === "board_shortcut"
           ? c.target?.coverAsset?.id ?? undefined
           : undefined,
+    portalColorToken:
+      c.kind === "board_portal"
+        ? c.target.colorToken
+        : c.kind === "board_shortcut"
+          ? c.target?.colorToken ?? undefined
+          : undefined,
+    portalSymbol:
+      c.kind === "board_portal"
+        ? c.target.symbol
+        : c.kind === "board_shortcut"
+          ? c.target?.symbol ?? undefined
+          : undefined,
     aliasLocal: c.kind === "filesystem_alias" ? c.local : undefined,
     groupTitle: c.kind === "group" ? c.title : undefined,
     groupColorToken: c.kind === "group" ? c.colorToken : undefined,
@@ -521,10 +534,19 @@ function App() {
   }, []);
 
 
-  const { handleSetCoverFromClipboard, handleChooseCover, handleRemoveCover } = useBoardCover({
+  const {
+    handleSetCoverFromClipboard,
+    handleChooseCover,
+    handleRemoveCover,
+    appearancePopover,
+    openAppearancePopover,
+    closeAppearancePopover,
+    handleChangeAppearance,
+  } = useBoardCover({
     contextMenu,
     cards: state.cards,
     gateway,
+    dispatcher,
     idGenerator,
     dispatch,
     cardWrites,
@@ -837,6 +859,7 @@ function App() {
               actions.push(
                 { id: "duplicate", label: "Duplicate", onSelect: () => handleDuplicatePortal(card as BoardPortalDto), section: "board" },
                 { id: "create-shortcut", label: "Create Shortcut", onSelect: () => handleCreateShortcut(card as BoardPortalDto), section: "board" },
+                { id: "board-appearance", label: "Color & Icon…", onSelect: openAppearancePopover, section: "cover" },
                 { id: "set-cover-clipboard", label: "Set Cover from Clipboard", onSelect: () => void handleSetCoverFromClipboard(), section: "cover" },
                 { id: "choose-cover", label: "Choose Cover…", onSelect: () => void handleChooseCover(), section: "cover" },
               );
@@ -845,12 +868,20 @@ function App() {
               }
             }
             if (isShortcut && (card as BoardShortcutDto).target !== null) {
-              actions.push({
-                id: "create-shortcut",
-                label: "Create Shortcut",
-                onSelect: () => handleCreateShortcut(card as BoardShortcutDto),
-                section: "board",
-              });
+              actions.push(
+                {
+                  id: "create-shortcut",
+                  label: "Create Shortcut",
+                  onSelect: () => handleCreateShortcut(card as BoardShortcutDto),
+                  section: "board",
+                },
+                {
+                  id: "board-appearance",
+                  label: "Color & Icon…",
+                  onSelect: openAppearancePopover,
+                  section: "cover",
+                },
+              );
             }
             if (state.selection.length > 0) {
               actions.push({
@@ -879,6 +910,19 @@ function App() {
             actions={connectorActions.connectorMenuActions}
             onClose={connectorActions.closeConnectorMenu}
             testId="connector-context-menu"
+          />
+        )}
+        {appearancePopover && (
+          <BoardAppearancePopover
+            x={appearancePopover.x}
+            y={appearancePopover.y}
+            title={appearancePopover.title}
+            colorToken={appearancePopover.colorToken}
+            symbol={appearancePopover.symbol}
+            coverAsset={appearancePopover.coverAsset}
+            onChangeAppearance={(next) => void handleChangeAppearance(next)}
+            onRemoveCover={() => void handleRemoveCover(appearancePopover.boardId)}
+            onClose={closeAppearancePopover}
           />
         )}
         {paneContextMenu && (

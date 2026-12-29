@@ -665,6 +665,21 @@ pub struct ViewportReceipt {
     pub revision: i64,
 }
 
+/// Input for updating a board's fallback tile color and/or custom symbol/icon.
+/// Like `set_board_cover`, this is cosmetic (`meta` register in sync) and does
+/// not bump `boards.revision`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetBoardAppearanceInput {
+    pub board_id: String,
+    #[serde(default)]
+    pub color_token: Option<String>,
+    /// Absent = unchanged; `null` (`Some(None)`) = reset to automatic title glyph;
+    /// non-empty string = custom symbol/emoji.
+    #[serde(default, deserialize_with = "present_or_null")]
+    pub symbol: Option<Option<String>>,
+}
+
 /// Input for setting a note card's background color preset. Does not bump the
 /// card revision (color is orthogonal to text content and must not conflict
 /// with text autosave).

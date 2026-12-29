@@ -57,6 +57,7 @@ import type {
   ReorderQuickBoardsInput,
   SaveViewportInput,
   SearchResultDto,
+  SetBoardAppearanceInput,
   SetBoardCoverInput,
   SetNoteColorInput,
   StartupFailure,
@@ -290,6 +291,10 @@ export class TauriWorkspaceGateway implements WorkspaceGateway {
 
   removeBoardCover(boardId: string): Promise<void> {
     return invoke<void>("remove_board_cover", { boardId });
+  }
+
+  setBoardAppearance(input: SetBoardAppearanceInput): Promise<void> {
+    return invoke<void>("set_board_appearance", { input });
   }
 
   setNoteColor(input: SetNoteColorInput): Promise<void> {

@@ -44,9 +44,9 @@ use crate::domain::models::{
     EmbedCardDto, EmptyTrashResult, GroupCreatedReceipt, MoveBoardInput, MoveCardToBoardInput,
     MoveCardsInput, MoveCardsToUnsortedInput, MoveSelectionToBoardInput,
     MoveSelectionToBoardReceipt, PlaceUnsortedCardInput, ReorderQuickBoardsInput,
-    SetNoteColorInput, TextReceipt, TrashSelectionInput, UpdateCardFrameInput,
-    UpdateConnectorInput, UpdateEmbedDescriptionInput, UpdateGroupInput, UpdateImageCaptionInput,
-    UpdateNoteInput, UpdateViewportInput, ViewportReceipt,
+    SetBoardAppearanceInput, SetNoteColorInput, TextReceipt, TrashSelectionInput,
+    UpdateCardFrameInput, UpdateConnectorInput, UpdateEmbedDescriptionInput, UpdateGroupInput,
+    UpdateImageCaptionInput, UpdateNoteInput, UpdateViewportInput, ViewportReceipt,
 };
 use crate::domain::{board_service, duplicate_board, link_metadata, move_selection, trash_service};
 use crate::repositories::devices;
@@ -179,6 +179,7 @@ pub const OP_NAMES: &[&str] = &[
     "group.update",
     "card.create_embed",
     "card.clone_file",
+    "board.set_appearance",
 ];
 
 /// One write, as data. See the module docs.
@@ -215,6 +216,7 @@ pub enum Mutation {
         board_id: String,
         asset_id: Option<String>,
     },
+    SetBoardAppearance(SetBoardAppearanceInput),
     DuplicateBoard(DuplicateBoardInput),
 
     // ---- trash ------------------------------------------------------------
@@ -523,6 +525,7 @@ impl Mutation {
             Self::RenameBoard { .. } => "board.rename",
             Self::MoveBoard(_) => "board.move",
             Self::SetBoardCover { .. } => "board.set_cover",
+            Self::SetBoardAppearance(_) => "board.set_appearance",
             Self::DuplicateBoard(_) => "board.duplicate",
             Self::TrashNote { .. } => "trash.note",
             Self::TrashBoard { .. } => "trash.board",
@@ -586,6 +589,7 @@ impl Mutation {
             Self::RenameBoard { board_id, .. } => (K::Board, board_id),
             Self::MoveBoard(i) => (K::Board, &i.board_id),
             Self::SetBoardCover { board_id, .. } => (K::Board, board_id),
+            Self::SetBoardAppearance(i) => (K::Board, &i.board_id),
             Self::DuplicateBoard(i) => (K::Board, &i.new_board_id),
             Self::TrashNote { card_id } => (K::Card, card_id),
             Self::TrashBoard { board_id } => (K::Board, board_id),
@@ -704,6 +708,7 @@ impl Mutation {
             | Self::RenameBoard { .. }
             | Self::MoveBoard(_)
             | Self::SetBoardCover { .. }
+            | Self::SetBoardAppearance(_)
             | Self::DuplicateBoard(_)
             | Self::TrashNote { .. }
             | Self::TrashBoard { .. }
@@ -796,6 +801,9 @@ impl Mutation {
             Self::SetBoardCover { board_id, asset_id } => {
                 board_service::set_board_cover(conn, board_id, asset_id.as_deref())
                     .map(|_| Out::Unit)
+            }
+            Self::SetBoardAppearance(input) => {
+                board_service::set_board_appearance(conn, input).map(|_| Out::Unit)
             }
             Self::DuplicateBoard(input) => {
                 duplicate_board::duplicate_board(conn, input).map(Out::DuplicateBoardReceipt)
@@ -1006,7 +1014,8 @@ connector.remove
 group.create
 group.update
 card.create_embed
-card.clone_file"
+card.clone_file
+board.set_appearance"
         );
     }
 

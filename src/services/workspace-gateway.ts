@@ -702,6 +702,12 @@ export interface SetBoardCoverInput {
   assetId: string;
 }
 
+export interface SetBoardAppearanceInput {
+  boardId: string;
+  colorToken?: string;
+  symbol?: string | null;
+}
+
 export interface SetNoteColorInput {
   id: string;
   colorToken: string;
@@ -808,6 +814,7 @@ export interface WorkspaceGateway {
   importClipboardImage(): Promise<AssetDto>;
   setBoardCover(input: SetBoardCoverInput): Promise<void>;
   removeBoardCover(boardId: string): Promise<void>;
+  setBoardAppearance(input: SetBoardAppearanceInput): Promise<void>;
   setNoteColor(input: SetNoteColorInput): Promise<void>;
   moveCardsToBoardUnsorted(input: MoveCardsToUnsortedInput): Promise<CardsReceipt>;
   /** One atomic call for a mixed selection of leaves and Board Portals (ADR-0007). */
