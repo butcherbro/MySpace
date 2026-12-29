@@ -1684,6 +1684,25 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
           });
         }
       }
+      if (card.kind === "group") {
+        const title = card.title.trim();
+        if (title !== "" && title.toLowerCase().includes(q)) {
+          hits.push({
+            rank: 0,
+            result: {
+              entityId: card.id,
+              kind: "group",
+              title,
+              excerpt: null,
+              boardId: card.boardId,
+              boardTrail: this.buildBreadcrumbs(card.boardId),
+              ...identity(card.boardId),
+              thumbnailAsset: null,
+              createdAt: card.createdAt,
+            },
+          });
+        }
+      }
     }
 
     hits.sort(

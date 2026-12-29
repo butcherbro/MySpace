@@ -212,6 +212,12 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0030_pending_changes_reason.sql"),
         after: None,
     },
+    Migration {
+        version: 31,
+        name: "search_group_cards",
+        sql: include_str!("../../migrations/0031_search_group_cards.sql"),
+        after: None,
+    },
 ];
 
 /// Rust step of migration 0027: queues every `connector` journal row this

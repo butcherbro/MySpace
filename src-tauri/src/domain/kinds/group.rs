@@ -14,6 +14,7 @@ use crate::domain::card_kind::{
 };
 use crate::domain::errors::WorkspaceError;
 use crate::domain::models::{CardDto, GroupCardDto};
+use crate::repositories::search::{bound_text, query_by_ids};
 
 pub struct GroupHandler;
 
@@ -76,14 +77,35 @@ impl CardKindHandler for GroupHandler {
         DETAIL.delete(tx, ids)
     }
 
-    /// Not searchable in v1 (ADR-0013): the title joins FTS in a follow-up.
+    /// Group frames match on their title (rank 0, title-level hit).
     fn search_rows(
         &self,
-        _conn: &Connection,
+        conn: &Connection,
         _query: &str,
-        _candidates: &[SearchCandidate],
+        candidates: &[SearchCandidate],
     ) -> Result<Vec<SearchHit>, WorkspaceError> {
-        Ok(Vec::new())
+        let ids: Vec<&str> = candidates.iter().map(|c| c.entity_id.as_str()).collect();
+        query_by_ids(
+            conn,
+            "SELECT c.id, c.board_id, g.title, c.created_at
+             FROM cards c
+             JOIN group_cards g ON g.card_id = c.id
+             WHERE c.id",
+            &ids,
+            |row| {
+                let title: String = row.get(2)?;
+                Ok(SearchHit {
+                    entity_id: row.get(0)?,
+                    kind: "group",
+                    title: bound_text(&title),
+                    excerpt: None,
+                    board_id: row.get(1)?,
+                    rank: 0,
+                    thumbnail_asset: None,
+                    created_at: row.get(3)?,
+                })
+            },
+        )
     }
 
     fn asset_refs(&self) -> &'static [(&'static str, &'static str)] {

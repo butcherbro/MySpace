@@ -122,4 +122,29 @@ describe("SearchBar", () => {
     await user.keyboard("{Escape}");
     expect(props.onQueryChange).toHaveBeenCalledWith("");
   });
+
+  it("focuses the searchbox on Cmd/Ctrl+K (including non-Latin layouts) and renders group hits", () => {
+    const groupHit: SearchResultDto = {
+      entityId: "g1",
+      kind: "group",
+      title: "Архив источников",
+      excerpt: null,
+      boardId: "home",
+      boardTrail: [{ id: "home", title: "Home" }],
+      boardColorToken: "ink",
+      boardSymbol: null,
+      boardCoverAsset: null,
+      thumbnailAsset: null,
+      createdAt: 0,
+    };
+    const { container } = renderBar({ query: "арх", results: [groupHit] });
+    expect(container.querySelector(".search-bar__kind--group")?.textContent).toBe("group");
+
+    const input = screen.getByRole("searchbox", { name: "Search" });
+    input.blur();
+    expect(document.activeElement).not.toBe(input);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "л", code: "KeyK", metaKey: true, bubbles: true }));
+    expect(document.activeElement).toBe(input);
+  });
 });

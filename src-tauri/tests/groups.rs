@@ -349,9 +349,46 @@ fn the_snapshot_shows_the_group_with_kind_group() {
             "colorToken": "green",
         })
     );
-    // Группа не ищется в v1.
+    // Группа ищется в FTS5 по названию (миграция 0031).
     let hits = repo::search_workspace(&conn, "Sources").unwrap();
-    assert!(hits.iter().all(|h| h.entity_id != "g"), "{hits:?}");
+    let hit = hits
+        .iter()
+        .find(|h| h.entity_id == "g")
+        .expect("group in search");
+    assert_eq!(hit.kind, "group");
+    assert_eq!(hit.title, "Sources");
+    assert_eq!(hit.excerpt, None);
+
+    // Переименование и корзина обновляют выдачу поиска.
+    repo::update_group(
+        &mut conn,
+        &UpdateGroupInput {
+            card_id: "g".into(),
+            expected_revision: 1,
+            title: Some("Архив источников".into()),
+            color_token: None,
+        },
+    )
+    .unwrap();
+    assert!(repo::search_workspace(&conn, "Sources").unwrap().is_empty());
+    let renamed = repo::search_workspace(&conn, "архив").unwrap();
+    assert_eq!(renamed.len(), 1);
+    assert_eq!(renamed[0].entity_id, "g");
+    assert_eq!(renamed[0].title, "Архив источников");
+
+    let batch = trash_service::trash_selection(
+        &mut conn,
+        &TrashSelectionInput {
+            items: vec![TrashItem {
+                id: "g".into(),
+                kind: "group".into(),
+            }],
+        },
+    )
+    .unwrap();
+    assert!(repo::search_workspace(&conn, "архив").unwrap().is_empty());
+    trash_service::restore_trash_batch(&mut conn, &batch).unwrap();
+    assert_eq!(repo::search_workspace(&conn, "архив").unwrap().len(), 1);
 }
 
 #[test]

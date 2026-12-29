@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { HighlightedText } from "../../components/HighlightedText";
 import type { GroupCardDto } from "../../services/workspace-gateway";
 import { GROUP_TITLE_MAX_CHARS, groupDisplayTitle } from "./group-title";
 import { GROUP_MAX_HEIGHT, GROUP_MAX_WIDTH, GROUP_MIN_HEIGHT, GROUP_MIN_WIDTH } from "./group-frame";
@@ -17,6 +18,8 @@ interface GroupCardProps {
   /** Сохранить ручное изменение размера (CSS px). */
   onResize: (id: string, width: number, height: number) => void;
   onContextMenu: (cardId: string, x: number, y: number) => void;
+  /** Поисковая фраза для подсветки в названии группы после перехода из Cmd+K. */
+  highlightQuery?: string;
 }
 
 
@@ -36,6 +39,7 @@ export const GroupCard = memo(function GroupCard({
   onDeactivate,
   onResize,
   onContextMenu,
+  highlightQuery = "",
 }: GroupCardProps) {
   const resizeStart = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const [draftSize, setDraftSize] = useState<{ width: number; height: number } | null>(null);
@@ -138,7 +142,11 @@ export const GroupCard = memo(function GroupCard({
             onStartRename(group.id);
           }}
         >
-          {groupDisplayTitle(group.title)}
+          {group.title.trim() !== "" && highlightQuery ? (
+            <HighlightedText text={groupDisplayTitle(group.title)} query={highlightQuery} />
+          ) : (
+            groupDisplayTitle(group.title)
+          )}
         </div>
       )}
       <div className="group-card__resize nodrag nopan" data-testid="group-resize" onPointerDown={onResizePointerDown} />

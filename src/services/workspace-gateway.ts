@@ -636,7 +636,7 @@ export interface EmptyTrashResult {
 /** A single workspace search result. */
 export interface SearchResultDto {
   entityId: string;
-  kind: "board" | "note" | "link" | "image" | "folder" | "file";
+  kind: "board" | "note" | "link" | "image" | "folder" | "file" | "group";
   title: string;
   /** Bounded match-context snippet; `null` when the match is in the title. */
   excerpt: string | null;

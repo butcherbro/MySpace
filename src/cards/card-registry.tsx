@@ -169,6 +169,7 @@ export function renderCard(card: CardDto, ctx: CardRenderContext): ReactNode {
         onDeactivate={ctx.onDeactivate}
         onResize={ctx.onResizeGroup}
         onContextMenu={ctx.onContextMenu}
+        highlightQuery={ctx.highlightQuery}
       />
     );
   }
