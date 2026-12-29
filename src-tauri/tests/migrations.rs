@@ -1139,7 +1139,7 @@ fn migration_0029_upgrades_a_version_28_database() {
             r.get(0)
         })
         .unwrap();
-    assert_eq!(latest, 30);
+    assert_eq!(latest, migrations::MIGRATIONS.last().unwrap().version);
     let violations: i64 = conn
         .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)
@@ -1195,4 +1195,50 @@ fn migration_0030_keeps_parked_rows_ordinary() {
         rows,
         [("c1".to_string(), 3, None), ("b1".to_string(), 1, None)]
     );
+}
+
+#[test]
+fn migration_0031_backfills_group_titles_into_search_index() {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);",
+    )
+    .unwrap();
+    for migration in migrations::MIGRATIONS.iter().filter(|m| m.version < 31) {
+        conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+        let tx = conn.transaction().unwrap();
+        tx.execute_batch(migration.sql).unwrap();
+        if let Some(step) = migration.after {
+            step(&tx).unwrap();
+        }
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, 0)",
+            rusqlite::params![migration.version, migration.name],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    conn.execute_batch(
+        "INSERT INTO workspaces (id, title, root_board_id, created_at, updated_at)
+             VALUES ('w', 'W', 'home', 0, 0);
+         INSERT INTO boards (id, workspace_id, parent_board_id, title, color_token, revision, created_at, updated_at)
+             VALUES ('home', 'w', NULL, 'Home', 'ink', 1, 0, 0);
+         INSERT INTO cards (id, board_id, kind, x, y, width, height, z_index, revision, created_at, updated_at)
+             VALUES ('g1', 'home', 'group', 0, 0, 300, 200, 0, 1, 0, 0);
+         INSERT INTO group_cards (card_id, title, color_token)
+             VALUES ('g1', 'Architecture Block', 'blue');",
+    )
+    .unwrap();
+
+    migrations::run_migrations(&mut conn).unwrap();
+
+    let indexed_title: String = conn
+        .query_row(
+            "SELECT title FROM search_index WHERE kind = 'group' AND entity_id = 'g1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexed_title, "Architecture Block");
 }

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useState, type Dispatch, type SetStateAction } from "react";
 import { SetBoardAppearanceCommand } from "../commands/board-commands";
 import type { CommandDispatcher } from "../commands/command-dispatcher";
 import { errorMessage } from "../services/error-message";
@@ -60,28 +60,33 @@ function boardTargetOfCard(card: CardDto | undefined) {
   return null;
 }
 
+function resolveAppearancePopover(
+  anchor: { boardId: string; x: number; y: number } | null,
+  cards: CardDto[],
+): BoardAppearancePopoverState | null {
+  if (!anchor) return null;
+  for (const card of cards) {
+    const target = boardTargetOfCard(card);
+    if (target && target.id === anchor.boardId) {
+      return {
+        boardId: target.id,
+        x: anchor.x,
+        y: anchor.y,
+        title: target.title,
+        colorToken: target.colorToken,
+        symbol: target.symbol,
+        coverAsset: target.coverAsset,
+      };
+    }
+  }
+  return null;
+}
+
 export function useBoardCover(options: BoardCoverOptions): BoardCoverController {
   const { contextMenu, cards, gateway, dispatcher, idGenerator, dispatch, cardWrites, setQuickBoards } = options;
   const [appearanceAnchor, setAppearanceAnchor] = useState<{ boardId: string; x: number; y: number } | null>(null);
 
-  const appearancePopover = useMemo<BoardAppearancePopoverState | null>(() => {
-    if (!appearanceAnchor) return null;
-    for (const card of cards) {
-      const target = boardTargetOfCard(card);
-      if (target && target.id === appearanceAnchor.boardId) {
-        return {
-          boardId: target.id,
-          x: appearanceAnchor.x,
-          y: appearanceAnchor.y,
-          title: target.title,
-          colorToken: target.colorToken,
-          symbol: target.symbol,
-          coverAsset: target.coverAsset,
-        };
-      }
-    }
-    return null;
-  }, [appearanceAnchor, cards]);
+  const appearancePopover = resolveAppearancePopover(appearanceAnchor, cards);
 
   const openAppearancePopover = useCallback(() => {
     if (!contextMenu) return;
@@ -96,8 +101,9 @@ export function useBoardCover(options: BoardCoverOptions): BoardCoverController 
 
   const handleChangeAppearance = useCallback(
     async (next: { colorToken: string; symbol: string | null }) => {
-      if (!appearancePopover) return;
-      const { boardId, colorToken: prevColor, symbol: prevSymbol } = appearancePopover;
+      const current = resolveAppearancePopover(appearanceAnchor, cards);
+      if (!current) return;
+      const { boardId, colorToken: prevColor, symbol: prevSymbol } = current;
       if (next.colorToken === prevColor && next.symbol === prevSymbol) return;
       try {
         await dispatcher.execute(
@@ -125,7 +131,7 @@ export function useBoardCover(options: BoardCoverOptions): BoardCoverController 
         dispatch({ type: "failed", message: errorMessage(e) });
       }
     },
-    [appearancePopover, dispatcher, idGenerator, cardWrites, setQuickBoards, dispatch],
+    [appearanceAnchor, cards, dispatcher, idGenerator, cardWrites, setQuickBoards, dispatch],
   );
 
   const handleSetCoverFromClipboard = useCallback(async () => {

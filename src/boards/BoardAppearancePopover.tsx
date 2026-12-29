@@ -44,11 +44,14 @@ export function BoardAppearancePopover({
 }: BoardAppearancePopoverProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y });
+  const [prevSymbol, setPrevSymbol] = useState(symbol);
   const [customDraft, setCustomDraft] = useState(symbol ?? "");
+  const hasCover = Boolean(coverAsset);
 
-  useEffect(() => {
+  if (symbol !== prevSymbol) {
+    setPrevSymbol(symbol);
     setCustomDraft(symbol ?? "");
-  }, [symbol]);
+  }
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -69,7 +72,7 @@ export function BoardAppearancePopover({
       left: Math.max(EDGE_MARGIN, Math.min(x, window.innerWidth - width - EDGE_MARGIN)),
       top: Math.max(EDGE_MARGIN, Math.min(y, window.innerHeight - height - EDGE_MARGIN)),
     });
-  }, [x, y, Boolean(coverAsset)]);
+  }, [x, y, hasCover]);
 
   const selectColor = (nextColor: BoardColorToken) => {
     if (nextColor === colorToken) return;
