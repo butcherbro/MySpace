@@ -38,6 +38,8 @@ import { TrashDrawer } from "./components/trash/TrashDrawer";
 import { EmptyTrashDialog } from "./components/trash/EmptyTrashDialog";
 import { RestoreDialog } from "./backup/restore-dialog";
 import { DevicesDialog } from "./sync/DevicesDialog";
+import { ConnectAgentDialog } from "./agents/ConnectAgentDialog";
+import { Icon } from "./components/icons/Icon";
 import { UpdatePrompt } from "./updates/UpdatePrompt";
 import { useUpdateCheck } from "./updates/use-update-check";
 import { SyncStatusPill } from "./sync/SyncStatusPill";
@@ -193,6 +195,7 @@ function App() {
   });
   const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
   const [devicesDialogOpen, setDevicesDialogOpen] = useState(false);
+  const [connectAgentOpen, setConnectAgentOpen] = useState(false);
 
 
   const {
@@ -691,6 +694,17 @@ function App() {
               loading={search.loading}
               onSelect={(result) => void search.onSelect(result)}
             />
+            <button
+              type="button"
+              className="sync-status-pill"
+              data-testid="connect-agent-pill"
+              aria-label="Connect Agent"
+              title="Connect Agent (MCP)"
+              onClick={() => setConnectAgentOpen(true)}
+            >
+              <Icon name="agent" className="sync-status-pill__icon" />
+              <span className="sync-status-pill__label">Agents</span>
+            </button>
             <SyncStatusPill gateway={gateway} onOpen={() => setDevicesDialogOpen(true)} />
             <UndoRedoControls
               dispatcher={dispatcher}
@@ -980,6 +994,7 @@ function App() {
             onEmptyTrash={trash.requestEmpty}
             onRestoreFromBackup={() => setRestoreDialogOpen(true)}
             onOpenDevices={() => setDevicesDialogOpen(true)}
+            onConnectAgent={() => setConnectAgentOpen(true)}
             onCheckForUpdates={updates.supported ? () => void updates.checkNow() : undefined}
             appVersion={APP_VERSION}
           />
@@ -990,6 +1005,14 @@ function App() {
             <div className="devices-dialog-backdrop" onClick={() => setDevicesDialogOpen(false)} />
             <div className="devices-dialog-overlay">
               <DevicesDialog gateway={gateway} onClose={() => setDevicesDialogOpen(false)} />
+            </div>
+          </>
+        )}
+        {connectAgentOpen && (
+          <>
+            <div className="devices-dialog-backdrop" onClick={() => setConnectAgentOpen(false)} />
+            <div className="devices-dialog-overlay">
+              <ConnectAgentDialog gateway={gateway} onClose={() => setConnectAgentOpen(false)} />
             </div>
           </>
         )}

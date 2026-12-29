@@ -296,6 +296,13 @@ export interface DeviceIdentity {
   deviceName: string;
 }
 
+/** Local stdio MCP server command & arguments for this installation (`myspace --mcp`). */
+export interface McpConnectionInfo {
+  command: string;
+  args: string[];
+  platform: "macos" | "windows" | "linux";
+}
+
 /** A File Card: a text-like file copied into the managed asset store. */
 export interface FileCardDto {
   kind: "file";
@@ -795,6 +802,7 @@ export interface WorkspaceGateway {
   setFilesystemAliasLocalTarget(cardId: string, path: string): Promise<FilesystemAliasDto>;
   getDeviceIdentity(): Promise<DeviceIdentity>;
   renameDevice(name: string): Promise<DeviceIdentity>;
+  getMcpConnectionInfo(): Promise<McpConnectionInfo>;
   createFileCard(input: CreateFileCardInput): Promise<FileCardDto>;
   openFileCard(cardId: string): Promise<void>;
   revealFileCard(cardId: string): Promise<void>;

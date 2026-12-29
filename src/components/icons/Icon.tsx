@@ -16,7 +16,8 @@ export type IconName =
   | "italic"
   | "strike"
   | "shortcut-arrow"
-  | "sync";
+  | "sync"
+  | "agent";
 
 interface IconProps {
   name: IconName;
@@ -129,6 +130,13 @@ const ICONS: Record<IconName, () => React.JSX.Element> = {
       <rect x="4" y="4" width="16" height="16" rx="4" fill="currentColor" stroke="none" />
       <path d="M9 15 15 9" stroke="var(--paper, #fff)" />
       <path d="M10.5 9H15v4.5" stroke="var(--paper, #fff)" />
+    </>
+  ),
+  agent: () => (
+    <>
+      <rect x="3.75" y="4.75" width="16.5" height="14.5" rx="2.5" />
+      <path d="m7.75 9.5 2.75 2.5-2.75 2.5" />
+      <path d="M12.5 14.5h3.75" />
     </>
   ),
 };

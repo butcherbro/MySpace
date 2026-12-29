@@ -41,6 +41,7 @@ import type {
   FilesystemAliasDto,
   FolderPreviewDto,
   ImportAssetInput,
+  McpConnectionInfo,
   MoveBoardInput,
   MoveCardInput,
   MoveCardsInput,
@@ -1418,6 +1419,14 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       }
     }
     return Promise.resolve({ ...this.device });
+  }
+
+  getMcpConnectionInfo(): Promise<McpConnectionInfo> {
+    return Promise.resolve({
+      command: "/Applications/myspace.app/Contents/MacOS/myspace",
+      args: ["--mcp"],
+      platform: "macos",
+    });
   }
 
   async createFileCard(input: CreateFileCardInput): Promise<FileCardDto> {

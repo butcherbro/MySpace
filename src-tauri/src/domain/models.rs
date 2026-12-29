@@ -665,6 +665,16 @@ pub struct ViewportReceipt {
     pub revision: i64,
 }
 
+/// Connection details for the built-in stdio MCP server (`myspace --mcp`),
+/// resolved from the running binary's own path (`current_exe()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpConnectionInfo {
+    pub command: String,
+    pub args: Vec<String>,
+    pub platform: String,
+}
+
 /// Input for updating a board's fallback tile color and/or custom symbol/icon.
 /// Like `set_board_cover`, this is cosmetic (`meta` register in sync) and does
 /// not bump `boards.revision`.

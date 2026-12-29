@@ -47,6 +47,7 @@ import type {
   PathClassificationDto,
   FilesystemAliasDto,
   FolderPreviewDto,
+  McpConnectionInfo,
   MoveBoardInput,
   MoveCardInput,
   MoveCardsInput,
@@ -210,6 +211,10 @@ export class TauriWorkspaceGateway implements WorkspaceGateway {
 
   renameDevice(name: string): Promise<DeviceIdentity> {
     return invoke<DeviceIdentity>("rename_device", { name });
+  }
+
+  getMcpConnectionInfo(): Promise<McpConnectionInfo> {
+    return invoke<McpConnectionInfo>("get_mcp_connection_info", {});
   }
 
   async createFileCard(input: CreateFileCardInput): Promise<FileCardDto> {

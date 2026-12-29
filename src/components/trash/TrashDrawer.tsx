@@ -17,6 +17,8 @@ interface TrashDrawerProps {
   onRestoreFromBackup?: () => void;
   /** Open the "Devices…" (LAN sync, ADR-0011 S3) dialog. */
   onOpenDevices?: () => void;
+  /** Open the "Connect Agent (MCP)" dialog. */
+  onConnectAgent?: () => void;
   /** Run a manual update check (desktop builds only; the result shows in the update banner). */
   onCheckForUpdates?: () => void;
   /** The app version (build-time `__APP_VERSION__`), shown under the footer actions. */
@@ -52,6 +54,7 @@ export function TrashDrawer({
   onEmptyTrash = () => {},
   onRestoreFromBackup,
   onOpenDevices,
+  onConnectAgent,
   onCheckForUpdates,
   appVersion,
 }: TrashDrawerProps) {
@@ -165,6 +168,16 @@ export function TrashDrawer({
             Devices…
           </button>
         )}
+        {onConnectAgent && (
+          <button
+            type="button"
+            className="trash-drawer__menu-item trash-drawer__agents"
+            data-testid="trash-drawer-agents"
+            onClick={onConnectAgent}
+          >
+            Connect agent…
+          </button>
+        )}
         {onCheckForUpdates && (
           <button
             type="button"
@@ -175,7 +188,7 @@ export function TrashDrawer({
             Check for updates…
           </button>
         )}
-        {(onRestoreFromBackup || onOpenDevices || onCheckForUpdates) && (
+        {(onRestoreFromBackup || onOpenDevices || onConnectAgent || onCheckForUpdates) && (
           <div className="trash-drawer__divider" role="separator" />
         )}
         <button

@@ -516,4 +516,17 @@ describe("TauriWorkspaceGateway", () => {
     expect(invokeMock).toHaveBeenCalledWith("update_group", { input });
     expect(result).toEqual({ id: "g1", revision: 3 });
   });
+
+  it("calls get_mcp_connection_info with no arguments", async () => {
+    const info = {
+      command: "/Applications/myspace.app/Contents/MacOS/myspace",
+      args: ["--mcp"],
+      platform: "macos" as const,
+    };
+    invokeMock.mockResolvedValue(info);
+    const gw = new TauriWorkspaceGateway();
+    const result = await gw.getMcpConnectionInfo();
+    expect(invokeMock).toHaveBeenCalledWith("get_mcp_connection_info", {});
+    expect(result).toEqual(info);
+  });
 });
