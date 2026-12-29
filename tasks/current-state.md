@@ -7,26 +7,25 @@
 > Nothing here is a claim without a run behind it. When status changes, the
 > evidence in the report is refreshed in the same commit.
 
-## 2026-12-23 update (`v0.3.3`, read this first)
+## 2026-12-29 update (`v0.3.3`, read this first)
 
-Current release branch is `feat/group-cross-board-move` in `/Users/bro/Projects/MySpace-group-move` (commits `343ed8e`, `dd0714e`, `e0a060b` on top of `main` / `v0.3.2` `c5d4fa0`, schema v30). Ready to push, merge via PR into `main`, and tag `v0.3.3`.
+Current release `0.3.3` (schema **v31**) is aligned across `/Users/bro/Projects/MySpace` (`feat/agent-placement`) and `/Users/bro/Projects/MySpace-group-move` (`feat/group-cross-board-move`), stacking agent placement + canvas/group UX improvements directly onto `0.3.3` before pushing to GitHub. Ready to push, merge via PR into `main`, and tag `v0.3.3`.
 
-Verified gates at `e0a060b` (`0.3.3`):
-- `npm run check` (`typecheck` + `lint` + `vitest`) — **120 files, 1221 tests passed**
-- `npm run test:e2e` (Playwright, cached Chromium) — **122 passed** (including `tests/e2e/groups.spec.ts`: 18/18)
-- `cargo test` — **517 passed, 0 failed, 10 ignored** (scale benchmarks / manual LAN); `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean
-- `tauri build` — `myspace.app` `0.3.3` (`39.66 MiB`) built, installed to `/Applications/myspace.app`, and verified live on macOS against `~/Library/Application Support/com.bro.myspace/workspace.sqlite3` (cross-board group move, group copy/paste, and Undo confirmed by the user)
+Verified gates (`0.3.3`, 2026-12-29):
+- `npm run check` (`typecheck` + `lint` + `vitest`) — **121 files, 1229 tests passed** (0 lint errors/warnings)
+- `npm run test:e2e` (Playwright, cached Chromium) — **123 passed, 0 failed**
+- `cargo test --offline` — **531 passed, 0 failed, 10 ignored** (scale benchmarks / manual LAN); `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean
+- `tauri build` — `myspace.app` `0.3.3` (`39.94 MiB`) rebuilt and installed to `/Applications/myspace.app`
 
 Post-P1 capabilities shipped through `0.3.3`:
 - **LAN device sync S1–S3** (ADR-0011): change journal, HLC per-register LWW replay, dominance compaction, forward-compatibility deferral (`pending_changes.reason`), mTLS + mDNS discovery, and SPAKE2 8-digit pairing (`0.3.1`).
 - **Device-scoped filesystem shortcut locators** (ADR-0012, migration `0024`).
-- **Built-in MCP server** (`myspace --mcp`, `list_boards`, `read_board`, `read_card`, `create_board`, `add_items`, `trash_batch`; ADR-0005 amendment, `docs/agents.md`).
+- **Built-in MCP server & free-space agent layout** (`myspace --mcp`: `list_boards`, `read_board`, `read_card`, `create_board`, `add_items`, `arrange_cards`, `trash_batch`; ADR-0005 amendment, `docs/agents.md`, `placement.rs` with Canvas Group block support).
 - **Automatic error reports** (`<data dir>/error-reports/` + `Copy report` action on the banner).
-- **Card connectors** (`0027_connectors.sql`) and **Canvas Groups** with stored membership (`0028_group_cards.sql`, `0029_card_group_id.sql`, ADR-0013).
-- **Cross-board group move & group copy/paste** (`0.3.3`, ADR-0013 revisions 2026-12-23): atomic move onto target canvas via portal, breadcrumb, or board tab (with `groupAnchor`, nested groups, member portals, internal connector relocation, and atomic Undo); `Cmd/Ctrl+C` / menu `Copy` + `Cmd/Ctrl+V` with bottom-up group creation and connector remapping; fix for untyped `"Files"` clipboard paste showing `not_found: clipboard image`.
-
-In-flight work in other checkouts:
-- `/Users/bro/Projects/MySpace` (`feat/agent-placement`): uncommitted agent layout work (`placement.rs`, `arrange_cards`). Untouched.
+- **Card connectors with editable inline labels** (`0027_connectors.sql`, double-click & context-menu label editor with Undo/Redo) and **Canvas Groups** with stored membership (`0028_group_cards.sql`, `0029_card_group_id.sql`, ADR-0013).
+- **Group title search & `Cmd/Ctrl+K`** (`0031_search_group_cards.sql`, FTS5 triggers + backfill, header highlight, layout-independent `Cmd/Ctrl+K` shortcut).
+- **Cross-board group move, shortcut drop targets & full card/group copy-paste** (`0.3.3`, ADR-0013): atomic move onto target canvas via `board_portal`, live `board_shortcut`, breadcrumb, or board tab; `Cmd/Ctrl+C` / menu `Copy` + `Cmd/Ctrl+V` for notes, images, link cards (`embed`), file cards (`file`), and nested groups with internal connector remapping.
+- **Board color & symbol editing** (`set_board_appearance`, `Color & Icon…` popover on portals and live shortcuts with Undo/Redo, complementing image covers).
 
 Next actions and priority order live in `.continue-here.md` and `tasks/todo.md` → «План дальнейших работ — приоритетный порядок (2026-12-23)».
 

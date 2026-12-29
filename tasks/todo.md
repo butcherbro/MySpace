@@ -28,8 +28,8 @@ grouped results, on-board highlight), the contextual note rail, group and mixed
 moves (now one atomic command, ADR-0007), the Quiet Desk visual shell, board
 tabs, real filesystem shortcuts (folder and file cards), the Unsorted panel, Board
 cover editing, "Copy MySpace Link", Empty Trash with asset garbage collection,
-favicon deduplication, the atomic mixed-selection move, and the stabilization
-plan itself. Board icon and color editing did **not** ship — see backlog 3.
+favicon deduplication, the atomic mixed-selection move, the stabilization
+plan itself, and Board icon and color editing (`0.3.3`).
 
 ## Backlog — user-requested features (not yet scheduled)
 
@@ -69,14 +69,10 @@ architecture pass before sizing; `blocked` = depends on another item.
 
 ### 3. Board icon and color editing (cover is done)
 
-- `later` — Setting and removing a Board **cover** shipped (`setBoardCover` /
-  `removeBoardCover`, wired in `App.tsx`). A Board's **icon and color** are still
-  only derived: the portal renders a deterministic color token and a symbol taken
-  from the title, with no way to choose either.
-- `later` — Keep the action in the portal context rail and the tile context menu,
-  falling back to the color/symbol tile whenever no cover is set.
-- `later` — Clipboard image paste as a cover input belongs to the clipboard slice
-  (`docs/specs/link-card-and-clipboard.md`). Not started.
+- `delivered 2026-12-29` — Setting a Board's fallback **color token** (`terracotta`,
+  `moss`, `sky`, `sand`, `ink`) and custom **symbol/icon** (or `Auto` title initial)
+  shipped in `0.3.3` via `set_board_appearance` and `Color & Icon…` (`BoardAppearancePopover`)
+  in the context menu of Board Portals and live Board Shortcuts, alongside existing image covers.
 
 ### 4. Card connections (arrows between cards)
 
@@ -894,7 +890,10 @@ M3 Max, release-сборка, код `main` (f443eb4). В норме: снапш
       `handleFinalize`) не проверяет `editingRef`: `flushAllDrafts("finalize")` при смене доски
       зовёт её у каждой смонтированной заметки, N раз `editingStopped` + фокус холста.
       Сейчас безвредно (идемпотентно), но стоит пропускать по той же проверке.
-- [ ] Поля, меняющиеся без роста ревизии и не входящие в `canvasNodeInputsEqual`:
+- [x] (закрыто 2026-12-29: `targetBoardId`, `portalTitle`, `portalCoverAssetId`, `portalColorToken`
+      и `portalSymbol` заполняются в `App.tsx` и для `board_portal`, и для живых `board_shortcut`,
+      и входят в `canvasNodeInputsEqual`)
+      Поля, меняющиеся без роста ревизии и не входящие в `canvasNodeInputsEqual`:
       `portal.target.colorToken` (рисуется в `BoardPortalCard.tsx`, меняется только снапшотом
       с другого устройства) и поля цели у `board_shortcut` (`App.tsx` заполняет `targetBoardId` /
       `portalTitle` только для `board_portal`). Проверить, читает ли рендер ярлыка их live.
@@ -916,14 +915,14 @@ M3 Max, release-сборка, код `main` (f443eb4). В норме: снапш
   ```
 
 ### 1. Завершить `feat/agent-placement` (`/Users/bro/Projects/MySpace`)
-- [ ] Подтянуть актуальный `main` (после вливания `v0.3.3`), проверить и прогнать все гейты для уже начатой реализации `placement.rs` (сеточная раскладка `add_items` без наложений) и MCP-инструмента `arrange_cards`, оформить PR в `main`.
+- [x] (закрыто 2026-12-29 в `1f0f745`, включено в единый релиз `0.3.3`) Свободная сеточная раскладка `placement.rs` для `add_items` / `create_board` (с фильтром `unsorted = 0`) и MCP-инструмент `arrange_cards` с поддержкой рамок `group` и их транзитивных членов.
 
 ### 2. Быстрые продуктовые улучшения холста и групп
-- [ ] **2.1 Поиск по названиям групп (`Cmd+K`)** — добавить `group_cards.title` в FTS5-индекс и реализовать `GroupHandler::search_rows`.
-- [ ] **2.2 `Cmd+C` / `Cmd+V` для карточек-ссылок (`embed`) и файлов (`file`)** — расширить `card-clipboard.ts` / `paste-commands.ts`, чтобы они копировались как по отдельности, так и внутри групп.
-- [ ] **2.3 Бросок карточек и групп на ярлыки досок (`board_shortcut`)** — разрешить перенос в целевую доску не только через `board_portal`, но и через ярлык.
-- [ ] **2.4 Цвет и символ/иконка портала доски** — дополнить уже готовую обложку доски ручным выбором цвета и иконки из контекстного меню.
-- [ ] **2.5 Редактирование подписей на стрелках (`connectors.label`)** — поле уже хранится в БД и синхронизируется; добавить inline-редактор по двойному клику на стрелку.
+- [x] **2.1 Поиск по названиям групп (`Cmd+K`)** (закрыто 2026-12-29 в `45adae4`) — миграция `0031_search_group_cards.sql`, `GroupHandler::search_rows`, подсветка заголовка группы и глобальный хоткей `Cmd/Ctrl+K`.
+- [x] **2.2 `Cmd+C` / `Cmd+V` для карточек-ссылок (`embed`) и файлов (`file`)** (закрыто 2026-12-29 в `338ef99`) — команды `create_embed_card` и `clone_file_card`, копирование и вставка по отдельности и внутри групп с атомарным `Undo`.
+- [x] **2.3 Бросок карточек и групп на ярлыки досок (`board_shortcut`)** (закрыто 2026-12-29 в `eca0ecd`) — перенос карточек, выделений и групп в целевую доску через живые `board_shortcut` с подсветкой при наведении.
+- [x] **2.4 Цвет и символ/иконка портала доски** (закрыто 2026-12-29 в `49a8c74`) — `set_board_appearance`, `SetBoardAppearanceCommand` и поповер `Color & Icon…` из контекстного меню порталов и ярлыков досок.
+- [x] **2.5 Редактирование подписей на стрелках (`connectors.label`)** (закрыто 2026-12-29 в `eae9c62`) — инлайн-редактор по двойному клику на стрелку или её подпись + пункты контекстного меню связи с `Undo/Redo`.
 
 ### 3. Агенты и удалённый Inbox
 - [ ] **3.1 Кнопка «Подключить агента» в UI** — показывать и копировать готовый MCP-конфиг с реальным путём `current_exe()`.
