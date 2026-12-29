@@ -674,6 +674,94 @@ describe("CanvasAdapter", () => {
 
       expect(onPortalHighlight).toHaveBeenCalledWith("pA");
     });
+
+    it("highlights and drops cards and groups onto a live board_shortcut, ignoring broken or self-pointing shortcuts", () => {
+      const liveShortcut: CanvasCard = {
+        id: "sLive",
+        boardId: "home",
+        kind: "board_shortcut",
+        frame: { x: 420, y: 0, width: 100, height: 100 },
+        zIndex: 2,
+        revision: 1,
+        groupId: null,
+        targetBoardId: "board-shortcut-target",
+      };
+      const brokenShortcut: CanvasCard = {
+        id: "sBroken",
+        boardId: "home",
+        kind: "board_shortcut",
+        frame: { x: 540, y: 0, width: 100, height: 100 },
+        zIndex: 2,
+        revision: 1,
+        groupId: null,
+        targetBoardId: undefined,
+      };
+      const selfShortcut: CanvasCard = {
+        id: "sSelf",
+        boardId: "home",
+        kind: "board_shortcut",
+        frame: { x: 660, y: 0, width: 100, height: 100 },
+        zIndex: 2,
+        revision: 1,
+        groupId: null,
+        targetBoardId: "home",
+      };
+      const groupFrame: CanvasCard = {
+        id: "g1",
+        boardId: "home",
+        kind: "group",
+        frame: { x: 0, y: 200, width: 300, height: 200 },
+        zIndex: 0,
+        revision: 1,
+        groupId: null,
+      };
+      const groupMember: CanvasCard = {
+        ...bigNote,
+        id: "gm1",
+        frame: { x: 20, y: 240, width: 120, height: 80 },
+        groupId: "g1",
+      };
+
+      const onCardsDroppedOnPortal = vi.fn();
+      const onPortalHighlight = vi.fn();
+      const onCardsMoved = vi.fn();
+      reactFlowProps.length = 0;
+      render(
+        <CanvasAdapter
+          cards={[bigNote, groupFrame, groupMember, liveShortcut, brokenShortcut, selfShortcut]}
+          viewport={{ x: 0, y: 0, zoom: 1 }}
+          viewportResetToken={1}
+          events={{ onCardsDroppedOnPortal, onPortalHighlight, onCardsMoved }}
+          renderCard={(card) => <span>{card.id}</span>}
+        />,
+      );
+      const props = reactFlowProps[reactFlowProps.length - 1] as {
+        onNodeDragStart?: (event: MouseEvent, node: { id: string; position: { x: number; y: number } }) => void;
+        onNodeDrag?: (event: MouseEvent, node: { id: string; position: { x: number; y: number } }) => void;
+        onNodeDragStop?: (event: MouseEvent, node?: { id: string; position: { x: number; y: number } }) => void;
+      };
+
+      // 1. Leaf card onto live shortcut -> moves to target board.
+      act(() => props.onNodeDragStart?.(new MouseEvent("pointerdown"), { id: "n1", position: { x: 0, y: 0 } }));
+      act(() => props.onNodeDrag?.({ clientX: 450, clientY: 50 } as unknown as MouseEvent, { id: "n1", position: { x: 400, y: 0 } }));
+      expect(onPortalHighlight).toHaveBeenCalledWith("sLive");
+      act(() => props.onNodeDragStop?.({ clientX: 450, clientY: 50 } as unknown as MouseEvent, { id: "n1", position: { x: 400, y: 0 } }));
+      expect(onCardsDroppedOnPortal).toHaveBeenCalledWith(["n1"], "board-shortcut-target");
+
+      // 2. Group onto live shortcut -> moves group + member to target board.
+      onCardsDroppedOnPortal.mockClear();
+      act(() => props.onNodeDragStart?.(new MouseEvent("pointerdown"), { id: "g1", position: { x: 0, y: 200 } }));
+      act(() => props.onNodeDragStop?.({ clientX: 450, clientY: 50 } as unknown as MouseEvent, { id: "g1", position: { x: 350, y: 0 } }));
+      expect(onCardsDroppedOnPortal).toHaveBeenCalledWith(["g1", "gm1"], "board-shortcut-target");
+
+      // 3. Broken shortcut & self-pointing shortcut are ignored as drop targets.
+      onCardsDroppedOnPortal.mockClear();
+      act(() => props.onNodeDragStart?.(new MouseEvent("pointerdown"), { id: "n1", position: { x: 0, y: 0 } }));
+      act(() => props.onNodeDragStop?.({ clientX: 580, clientY: 50 } as unknown as MouseEvent, { id: "n1", position: { x: 520, y: 0 } }));
+      act(() => props.onNodeDragStart?.(new MouseEvent("pointerdown"), { id: "n1", position: { x: 0, y: 0 } }));
+      act(() => props.onNodeDragStop?.({ clientX: 700, clientY: 50 } as unknown as MouseEvent, { id: "n1", position: { x: 640, y: 0 } }));
+      expect(onCardsDroppedOnPortal).not.toHaveBeenCalled();
+    });
   });
 
   describe("groups (ADR-0013)", () => {

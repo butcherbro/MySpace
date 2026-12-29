@@ -479,13 +479,21 @@ export function CanvasAdapter({
     const source = cards.find((c) => c.id === node.id);
     if (!source) return null;
     const excluded = options?.excludedIds;
+    const isValidDropTarget = (c: CanvasCard): boolean => {
+      if ((c.kind !== "board_portal" && c.kind !== "board_shortcut") || !c.targetBoardId) return false;
+      if (c.id === source.id || excluded?.has(c.id)) return false;
+      // A shortcut pointing back at the open board itself must not swallow cards on that board.
+      if (c.targetBoardId === source.boardId) return false;
+      // A portal cannot drop onto a shortcut pointing at that same portal's board.
+      if (source.kind === "board_portal" && source.targetBoardId === c.targetBoardId) return false;
+      return true;
+    };
 
     if (cursor) {
       let cursorHit: CanvasCard | null = null;
       let bestZ = -Infinity;
       for (const c of cards) {
-        if (c.kind !== "board_portal" || !c.targetBoardId) continue;
-        if (c.id === source.id || excluded?.has(c.id)) continue; // never drop onto itself or a dragged member
+        if (!isValidDropTarget(c)) continue;
         const { frame } = c;
         const inside =
           cursor.x >= frame.x &&
@@ -512,8 +520,7 @@ export function CanvasAdapter({
     let best: CanvasCard | null = null;
     let bestRatio = 0;
     for (const c of cards) {
-      if (c.kind !== "board_portal" || !c.targetBoardId) continue;
-      if (c.id === source.id || excluded?.has(c.id)) continue; // never drop onto itself or a dragged member
+      if (!isValidDropTarget(c)) continue;
       const ratio = frameIntersectionRatio(rect, c.frame);
       if (ratio > bestRatio) {
         bestRatio = ratio;

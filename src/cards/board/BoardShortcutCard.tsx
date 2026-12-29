@@ -10,6 +10,8 @@ interface BoardShortcutCardProps {
   shortcut: BoardShortcutDto;
   onOpen: (boardId: string) => void;
   onContextMenu: (cardId: string, x: number, y: number) => void;
+  /** Whether a card or group is being dragged over this shortcut. */
+  highlighted?: boolean;
 }
 
 // Same palette as BoardPortalCard (plan Visual Interface Contract) — a
@@ -29,13 +31,18 @@ const COLOR_VARS: Record<string, string> = {
  * not the board's real place. A target that is gone or trashed (`target:
  * null`) renders as a grey, inert "broken" tile instead of crashing.
  */
-export const BoardShortcutCard = memo(function BoardShortcutCard({ shortcut, onOpen, onContextMenu }: BoardShortcutCardProps) {
+export const BoardShortcutCard = memo(function BoardShortcutCard({
+  shortcut,
+  onOpen,
+  onContextMenu,
+  highlighted = false,
+}: BoardShortcutCardProps) {
   const broken = shortcut.target === null;
   const color = broken ? COLOR_VARS.ink : COLOR_VARS[shortcut.target!.colorToken] ?? COLOR_VARS.ink;
 
   return (
     <div
-      className={`board-portal-card board-shortcut-card ${broken ? "board-shortcut-card--broken" : ""}`}
+      className={`board-portal-card board-shortcut-card ${broken ? "board-shortcut-card--broken" : ""} ${highlighted && !broken ? "board-portal-card--highlighted" : ""}`}
       data-testid="board-shortcut-card"
       data-kind="board-shortcut"
       data-broken={broken}

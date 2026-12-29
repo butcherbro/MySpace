@@ -144,7 +144,14 @@ export function renderCard(card: CardDto, ctx: CardRenderContext): ReactNode {
   }
 
   if (card.kind === "board_shortcut") {
-    return <BoardShortcutCard shortcut={card} onOpen={ctx.onOpenBoard} onContextMenu={ctx.onContextMenu} />;
+    return (
+      <BoardShortcutCard
+        shortcut={card}
+        onOpen={ctx.onOpenBoard}
+        onContextMenu={ctx.onContextMenu}
+        highlighted={card.id === ctx.highlightedPortalId}
+      />
+    );
   }
 
   if (card.kind === "file") {

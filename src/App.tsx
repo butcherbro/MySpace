@@ -321,9 +321,24 @@ function App() {
     zIndex: c.zIndex,
     revision: c.revision,
     groupId: c.groupId,
-    targetBoardId: c.kind === "board_portal" ? c.target.id : undefined,
-    portalTitle: c.kind === "board_portal" ? c.target.title : undefined,
-    portalCoverAssetId: c.kind === "board_portal" ? c.target.coverAsset?.id ?? undefined : undefined,
+    targetBoardId:
+      c.kind === "board_portal"
+        ? c.target.id
+        : c.kind === "board_shortcut"
+          ? c.target?.id ?? undefined
+          : undefined,
+    portalTitle:
+      c.kind === "board_portal"
+        ? c.target.title
+        : c.kind === "board_shortcut"
+          ? c.target?.title ?? undefined
+          : undefined,
+    portalCoverAssetId:
+      c.kind === "board_portal"
+        ? c.target.coverAsset?.id ?? undefined
+        : c.kind === "board_shortcut"
+          ? c.target?.coverAsset?.id ?? undefined
+          : undefined,
     aliasLocal: c.kind === "filesystem_alias" ? c.local : undefined,
     groupTitle: c.kind === "group" ? c.title : undefined,
     groupColorToken: c.kind === "group" ? c.colorToken : undefined,
@@ -560,6 +575,8 @@ function App() {
     (cardId: string) => {
       const card = state.cards.find((c) => c.id === cardId);
       if (card?.kind === "board_portal") {
+        void navigateTo(card.target.id, { pushHistory: true, tabMode: "open" });
+      } else if (card?.kind === "board_shortcut" && card.target) {
         void navigateTo(card.target.id, { pushHistory: true, tabMode: "open" });
       }
     },
