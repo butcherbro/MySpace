@@ -758,9 +758,22 @@ function App() {
                 />
               );
             }
-            const actions: ContextMenuAction[] = [
-              { id: "copy-link", label: "Copy MySpace Link", onSelect: () => void handleCopyLink(), section: "copy" },
-            ];
+            const actions: ContextMenuAction[] = [];
+            if (isLinkCard || isFileCard) {
+              actions.push({
+                id: "copy-card",
+                label: "Copy",
+                onSelect: () => handleCopyCards(state.selection.includes(card.id) ? state.selection : [card.id]),
+                section: "copy",
+                shortcut: "Mod+C",
+              });
+            }
+            actions.push({
+              id: "copy-link",
+              label: "Copy MySpace Link",
+              onSelect: () => void handleCopyLink(),
+              section: "copy",
+            });
             if (isLinkCard) {
               actions.push({ id: "copy-url", label: "Copy URL", onSelect: () => void handleCopySourceUrl(), section: "copy" });
             }

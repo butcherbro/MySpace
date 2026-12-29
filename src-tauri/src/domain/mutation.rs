@@ -36,17 +36,17 @@ use crate::domain::asset_service::{self, StagedAsset};
 use crate::domain::device::DeviceIdentity;
 use crate::domain::errors::WorkspaceError;
 use crate::domain::models::{
-    AddQuickBoardInput, AssetDto, CardDto, CardReceipt, CardsReceipt, ConnectorDto,
-    ConvertNoteToEmbedInput, CreateBoardShortcutInput, CreateChildBoardInput, CreateConnectorInput,
-    CreateFileCardInput, CreateFilesystemAliasInput, CreateGroupInput, CreateImageCardInput,
-    CreateItemBatchInput, CreateLinkBatchInput, CreateLinkBatchResult, CreateNoteInput,
-    DuplicateBoardInput, DuplicateBoardReceipt, EmbedCardDto, EmptyTrashResult,
-    GroupCreatedReceipt, MoveBoardInput, MoveCardToBoardInput, MoveCardsInput,
-    MoveCardsToUnsortedInput, MoveSelectionToBoardInput, MoveSelectionToBoardReceipt,
-    PlaceUnsortedCardInput, ReorderQuickBoardsInput, SetNoteColorInput, TextReceipt,
-    TrashSelectionInput, UpdateCardFrameInput, UpdateConnectorInput, UpdateEmbedDescriptionInput,
-    UpdateGroupInput, UpdateImageCaptionInput, UpdateNoteInput, UpdateViewportInput,
-    ViewportReceipt,
+    AddQuickBoardInput, AssetDto, CardDto, CardReceipt, CardsReceipt, CloneFileCardInput,
+    ConnectorDto, ConvertNoteToEmbedInput, CreateBoardShortcutInput, CreateChildBoardInput,
+    CreateConnectorInput, CreateEmbedCardInput, CreateFileCardInput, CreateFilesystemAliasInput,
+    CreateGroupInput, CreateImageCardInput, CreateItemBatchInput, CreateLinkBatchInput,
+    CreateLinkBatchResult, CreateNoteInput, DuplicateBoardInput, DuplicateBoardReceipt,
+    EmbedCardDto, EmptyTrashResult, GroupCreatedReceipt, MoveBoardInput, MoveCardToBoardInput,
+    MoveCardsInput, MoveCardsToUnsortedInput, MoveSelectionToBoardInput,
+    MoveSelectionToBoardReceipt, PlaceUnsortedCardInput, ReorderQuickBoardsInput,
+    SetNoteColorInput, TextReceipt, TrashSelectionInput, UpdateCardFrameInput,
+    UpdateConnectorInput, UpdateEmbedDescriptionInput, UpdateGroupInput, UpdateImageCaptionInput,
+    UpdateNoteInput, UpdateViewportInput, ViewportReceipt,
 };
 use crate::domain::{board_service, duplicate_board, link_metadata, move_selection, trash_service};
 use crate::repositories::devices;
@@ -177,6 +177,8 @@ pub const OP_NAMES: &[&str] = &[
     "connector.remove",
     "group.create",
     "group.update",
+    "card.create_embed",
+    "card.clone_file",
 ];
 
 /// One write, as data. See the module docs.
@@ -184,6 +186,8 @@ pub enum Mutation {
     // ---- cards ------------------------------------------------------------
     CreateNote(CreateNoteInput),
     CreateImageCard(CreateImageCardInput),
+    CreateEmbedCard(CreateEmbedCardInput),
+    CloneFileCard(CloneFileCardInput),
     CreateBoardShortcut(CreateBoardShortcutInput),
     UpdateNote(UpdateNoteInput),
     SetNoteColor(SetNoteColorInput),
@@ -499,6 +503,8 @@ impl Mutation {
         match self {
             Self::CreateNote(_) => "card.create_note",
             Self::CreateImageCard(_) => "card.create_image",
+            Self::CreateEmbedCard(_) => "card.create_embed",
+            Self::CloneFileCard(_) => "card.clone_file",
             Self::CreateBoardShortcut(_) => "card.create_board_shortcut",
             Self::UpdateNote(_) => "card.update_note",
             Self::SetNoteColor(_) => "card.set_note_color",
@@ -560,6 +566,8 @@ impl Mutation {
         match self {
             Self::CreateNote(i) => (K::Card, &i.id),
             Self::CreateImageCard(i) => (K::Card, &i.id),
+            Self::CreateEmbedCard(i) => (K::Card, &i.id),
+            Self::CloneFileCard(i) => (K::Card, &i.id),
             Self::CreateBoardShortcut(i) => (K::Card, &i.id),
             Self::UpdateNote(i) => (K::Card, &i.id),
             Self::SetNoteColor(i) => (K::Card, &i.id),
@@ -677,6 +685,8 @@ impl Mutation {
             | Self::VacuumIfDue => true,
             Self::CreateNote(_)
             | Self::CreateImageCard(_)
+            | Self::CreateEmbedCard(_)
+            | Self::CloneFileCard(_)
             | Self::CreateBoardShortcut(_)
             | Self::UpdateNote(_)
             | Self::SetNoteColor(_)
@@ -737,6 +747,10 @@ impl Mutation {
         match self {
             Self::CreateNote(input) => repo::create_note(conn, input).map(Out::CardReceipt),
             Self::CreateImageCard(input) => repo::create_image_card(conn, input).map(|_| Out::Unit),
+            Self::CreateEmbedCard(input) => {
+                repo::create_embed_card(conn, input).map(|c| Out::Embed(Box::new(c)))
+            }
+            Self::CloneFileCard(input) => repo::clone_file_card(conn, input).map(Out::Card),
             Self::CreateBoardShortcut(input) => {
                 repo::create_board_shortcut(conn, input).map(Out::Card)
             }
@@ -990,7 +1004,9 @@ connector.create
 connector.update
 connector.remove
 group.create
-group.update"
+group.update
+card.create_embed
+card.clone_file"
         );
     }
 

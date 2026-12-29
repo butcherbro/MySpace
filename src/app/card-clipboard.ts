@@ -17,7 +17,7 @@
 // top-left) so paste can re-place the whole group under the cursor while
 // preserving their layout.
 
-import type { AssetDto, ConnectorArrowEnds, Frame } from "../services/workspace-gateway";
+import type { AssetDto, ConnectorArrowEnds, Frame, LinkMetadataStatus } from "../services/workspace-gateway";
 import type { PasteCardSpec, PasteConnectorSpec } from "../commands/paste-commands";
 
 /**
@@ -64,6 +64,41 @@ export interface CopiedImageCard {
   captionPlainText: string;
 }
 
+export interface CopiedEmbedCard {
+  kind: "embed";
+  sourceId?: string;
+  groupSourceId?: string | null;
+  dx: number;
+  dy: number;
+  width: number;
+  height: number;
+  sourceUrl: string;
+  displayUrl: string;
+  siteName: string | null;
+  title: string;
+  provider: string | null;
+  descriptionJson: unknown;
+  descriptionOrigin: "user" | "site" | null;
+  previewAsset: AssetDto | null;
+  faviconAsset: AssetDto | null;
+  previewOrigin: "fetched" | "custom" | null;
+  metadataStatus: LinkMetadataStatus;
+  metadataError: string | null;
+}
+
+export interface CopiedFileCard {
+  kind: "file";
+  sourceId?: string;
+  groupSourceId?: string | null;
+  dx: number;
+  dy: number;
+  width: number;
+  height: number;
+  asset: AssetDto;
+  previewText: string;
+  previewAsset: AssetDto | null;
+}
+
 /**
  * A copied board shortcut (todo.md №17): pasting it creates a new shortcut
  * pointing at the SAME target board — never the source shortcut's own id, and
@@ -104,11 +139,14 @@ export interface CopiedConnector {
   toSourceId: string;
   colorToken: string;
   arrowEnds: ConnectorArrowEnds;
+  label?: string | null;
 }
 
 export type CopiedCard =
   | CopiedNoteCard
   | CopiedImageCard
+  | CopiedEmbedCard
+  | CopiedFileCard
   | CopiedBoardCard
   | CopiedShortcutCard
   | CopiedGroupCard;
@@ -210,6 +248,39 @@ export function buildPastePlan(
         captionJson: c.captionJson,
         captionPlainText: c.captionPlainText,
       });
+    } else if (c.kind === "embed") {
+      specs.push({
+        kind: "embed",
+        id: entry.id,
+        boardId,
+        frame,
+        zIndex,
+        sourceUrl: c.sourceUrl,
+        displayUrl: c.displayUrl,
+        siteName: c.siteName,
+        title: c.title,
+        provider: c.provider,
+        descriptionJson: c.descriptionJson,
+        descriptionOrigin: c.descriptionOrigin,
+        previewAssetId: c.previewAsset?.id ?? null,
+        faviconAssetId: c.faviconAsset?.id ?? null,
+        previewOrigin: c.previewOrigin,
+        metadataStatus: c.metadataStatus,
+        metadataError: c.metadataError,
+      });
+    } else if (c.kind === "file") {
+      specs.push({
+        kind: "file",
+        id: entry.id,
+        boardId,
+        frame,
+        zIndex,
+        assetId: c.asset.id,
+        fileName: c.asset.fileName,
+        mimeType: c.asset.mimeType,
+        previewText: c.previewText,
+        previewAssetId: c.previewAsset?.id ?? null,
+      });
     } else if (c.kind === "shortcut") {
       specs.push({
         kind: "shortcut",
@@ -287,6 +358,7 @@ export function buildPastePlan(
       toCardId,
       colorToken: conn.colorToken,
       arrowEnds: conn.arrowEnds,
+      ...(conn.label !== undefined && conn.label !== null ? { label: conn.label } : {}),
     });
   }
 

@@ -176,9 +176,11 @@ export function usePasteActions(options: PasteActionsOptions): PasteActionsContr
         const result = await dispatcher.execute(
           new PasteCardsCommand(idGenerator.nextId(), specs, connectorSpecs),
         );
-        const { portals, shortcuts, groups = [], connectors = [] } = result;
+        const { portals, shortcuts, embeds = [], files = [], groups = [], connectors = [] } = result;
         const portalById = new Map(portals.map((p) => [p.id, p]));
         const shortcutById = new Map(shortcuts.map((s) => [s.id, s]));
+        const embedById = new Map(embeds.map((e) => [e.id, e]));
+        const fileById = new Map(files.map((f) => [f.id, f]));
         const groupReceiptById = new Map(groups.map((g) => [g.group.id, g]));
         for (const spec of specs) {
           if (spec.kind === "note") {
@@ -212,6 +214,14 @@ export function usePasteActions(options: PasteActionsOptions): PasteActionsContr
               captionJson: spec.captionJson,
               captionPlainText: spec.captionPlainText,
             };
+            cardWrites.apply({ type: "cardAdded", card });
+          } else if (spec.kind === "embed") {
+            const card = embedById.get(spec.id);
+            if (!card) continue;
+            cardWrites.apply({ type: "cardAdded", card });
+          } else if (spec.kind === "file") {
+            const card = fileById.get(spec.id);
+            if (!card) continue;
             cardWrites.apply({ type: "cardAdded", card });
           } else if (spec.kind === "shortcut") {
             const card = shortcutById.get(spec.id);

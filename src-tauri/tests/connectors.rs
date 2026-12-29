@@ -68,6 +68,7 @@ fn input(id: &str, board: &str, from: &str, to: &str) -> CreateConnectorInput {
         to_card_id: to.into(),
         color_token: None,
         arrow_ends: None,
+        label: None,
     }
 }
 

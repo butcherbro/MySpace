@@ -185,8 +185,8 @@ pub fn create_connector(
 
     tx.execute(
         "INSERT INTO connectors (id, board_id, from_card_id, to_card_id, color_token, arrow_ends,
-                                 revision, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7)",
+                                 label, revision, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)",
         params![
             input.id,
             input.board_id,
@@ -194,6 +194,7 @@ pub fn create_connector(
             input.to_card_id,
             color_token,
             arrow_ends,
+            input.label,
             now
         ],
     )?;

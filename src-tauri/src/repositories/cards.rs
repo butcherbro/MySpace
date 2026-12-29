@@ -549,6 +549,162 @@ pub fn load_embed_card(conn: &Connection, card_id: &str) -> Result<EmbedCardDto,
         .ok_or_else(|| WorkspaceError::NotFound(card_id.to_string()))
 }
 
+/// Creates a new Embed (Link) Card directly from a clipboard snapshot (Cmd+C /
+/// Cmd+V), sharing existing preview/favicon assets when they still exist.
+pub fn create_embed_card(
+    conn: &mut Connection,
+    input: &crate::domain::models::CreateEmbedCardInput,
+) -> Result<EmbedCardDto, WorkspaceError> {
+    input.frame.validate()?;
+    let now = db::migrations::now_millis();
+    let description_json = serde_json::to_string(&input.description_json)
+        .map_err(|e| WorkspaceError::Database(e.to_string()))?;
+    let description_plain_text = document_to_plain_text(&input.description_json);
+    let metadata_status = match input.metadata_status.as_str() {
+        "pending" | "ready" | "failed" => input.metadata_status.as_str(),
+        _ => "pending",
+    };
+
+    let tx = immediate_tx(conn)?;
+    let board_live: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM boards WHERE id = ?1 AND deleted_at IS NULL",
+        [input.board_id.as_str()],
+        |r| r.get(0),
+    )?;
+    if board_live == 0 {
+        return Err(WorkspaceError::NotFound(input.board_id.clone()));
+    }
+
+    let asset_if_live = |id: &Option<String>| -> Result<Option<String>, WorkspaceError> {
+        let Some(asset_id) = id.as_deref() else {
+            return Ok(None);
+        };
+        let exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM assets WHERE id = ?1",
+            [asset_id],
+            |r| r.get(0),
+        )?;
+        Ok((exists > 0).then(|| asset_id.to_string()))
+    };
+    let preview_asset_id = asset_if_live(&input.preview_asset_id)?;
+    let favicon_asset_id = asset_if_live(&input.favicon_asset_id)?;
+    let preview_origin = if preview_asset_id.is_some() {
+        input.preview_origin.clone()
+    } else {
+        None
+    };
+
+    tx.execute(
+        "INSERT INTO cards (id, board_id, kind, x, y, width, height, z_index, revision, created_at, updated_at)
+         VALUES (?1, ?2, 'embed', ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)",
+        params![
+            input.id,
+            input.board_id,
+            input.frame.x,
+            input.frame.y,
+            input.frame.width,
+            input.frame.height,
+            input.z_index,
+            now,
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO embed_cards (
+            card_id, source_url, display_url, site_name, title, provider,
+            description_json, description_plain_text, description_origin,
+            asset_id, favicon_asset_id, preview_origin, metadata_status, metadata_error
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            input.id,
+            input.source_url,
+            input.display_url,
+            input.site_name,
+            input.title,
+            input.provider,
+            description_json,
+            description_plain_text,
+            input.description_origin,
+            preview_asset_id,
+            favicon_asset_id,
+            preview_origin,
+            metadata_status,
+            input.metadata_error,
+        ],
+    )?;
+    tx.commit()?;
+
+    load_embed_card(conn, &input.id)
+}
+
+/// Creates a new File Card referencing an already-imported managed asset
+/// (Cmd+C / Cmd+V copy-in model: the underlying file asset is shared).
+pub fn clone_file_card(
+    conn: &mut Connection,
+    input: &crate::domain::models::CloneFileCardInput,
+) -> Result<CardDto, WorkspaceError> {
+    input.frame.validate()?;
+    let now = db::migrations::now_millis();
+    let tx = immediate_tx(conn)?;
+
+    let board_live: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM boards WHERE id = ?1 AND deleted_at IS NULL",
+        [input.board_id.as_str()],
+        |r| r.get(0),
+    )?;
+    if board_live == 0 {
+        return Err(WorkspaceError::NotFound(input.board_id.clone()));
+    }
+
+    let asset_exists: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM assets WHERE id = ?1",
+        [input.asset_id.as_str()],
+        |r| r.get(0),
+    )?;
+    if asset_exists == 0 {
+        return Err(WorkspaceError::NotFound(input.asset_id.clone()));
+    }
+
+    let preview_asset_id = match input.preview_asset_id.as_deref() {
+        Some(pid) => {
+            let exists: i64 =
+                tx.query_row("SELECT COUNT(*) FROM assets WHERE id = ?1", [pid], |r| {
+                    r.get(0)
+                })?;
+            (exists > 0).then(|| pid.to_string())
+        }
+        None => None,
+    };
+
+    tx.execute(
+        "INSERT INTO cards (id, board_id, kind, x, y, width, height, z_index, revision, created_at, updated_at)
+         VALUES (?1, ?2, 'file', ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)",
+        params![
+            input.id,
+            input.board_id,
+            input.frame.x,
+            input.frame.y,
+            input.frame.width,
+            input.frame.height,
+            input.z_index,
+            now,
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO file_cards (card_id, asset_id, mime_type, preview_text, source_path, preview_asset_id)
+         VALUES (?1, ?2, ?3, ?4, '', ?5)",
+        params![
+            input.id,
+            input.asset_id,
+            input.mime_type,
+            input.preview_text,
+            preview_asset_id,
+        ],
+    )?;
+    tx.commit()?;
+
+    load_card(conn, &input.id)
+}
+
 /// Updates an embed (Link) card's description body, bumping its revision,
 /// guarded by an optimistic `expected_revision` (mirrors `update_note`).
 pub fn update_embed_description(

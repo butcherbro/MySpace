@@ -608,6 +608,7 @@ fn a_connector_can_attach_to_a_group() {
             to_card_id: "c".into(),
             color_token: None,
             arrow_ends: None,
+            label: None,
         },
     )
     .unwrap();
@@ -1475,6 +1476,7 @@ fn moving_a_group_relocates_internal_connectors_and_soft_deletes_external_ones()
             to_card_id: "b".into(),
             color_token: None,
             arrow_ends: None,
+            label: None,
         },
     )
     .unwrap();
@@ -1487,6 +1489,7 @@ fn moving_a_group_relocates_internal_connectors_and_soft_deletes_external_ones()
             to_card_id: "c".into(),
             color_token: None,
             arrow_ends: None,
+            label: None,
         },
     )
     .unwrap();

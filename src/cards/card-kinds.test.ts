@@ -48,9 +48,8 @@ describe("card-kinds registry", () => {
     expect(new Set(CLIPBOARD_COPYABLE_KINDS)).toEqual(
       new Set(CARD_KINDS.filter((k) => CARD_KIND_INFO[k].clipboard !== "none")),
     );
-    // Matches App.tsx's Cmd+C eligibility (note/image/board_portal/board_shortcut).
     expect(new Set(CLIPBOARD_COPYABLE_KINDS)).toEqual(
-      new Set(["note", "image", "board_portal", "board_shortcut"]),
+      new Set(["note", "image", "embed", "file", "board_portal", "board_shortcut", "group"]),
     );
   });
 

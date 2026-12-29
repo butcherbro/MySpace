@@ -401,6 +401,7 @@ export interface CreateConnectorInput {
   colorToken?: string;
   /** По умолчанию 'end'. */
   arrowEnds?: ConnectorArrowEnds;
+  label?: string | null;
 }
 
 export interface UpdateConnectorInput {
@@ -534,6 +535,38 @@ export interface CreateImageCardInput {
   zIndex: number;
   assetId: string;
   captionJson: unknown;
+}
+
+export interface CreateEmbedCardInput {
+  id: string;
+  boardId: string;
+  frame: Frame;
+  zIndex: number;
+  sourceUrl: string;
+  displayUrl: string;
+  siteName?: string | null;
+  title: string;
+  provider?: string | null;
+  descriptionJson: unknown;
+  descriptionOrigin?: "user" | "site" | null;
+  previewAssetId?: string | null;
+  faviconAssetId?: string | null;
+  previewOrigin?: "fetched" | "custom" | null;
+  metadataStatus: LinkMetadataStatus;
+  metadataError?: string | null;
+}
+
+export interface CloneFileCardInput {
+  id: string;
+  boardId: string;
+  frame: Frame;
+  zIndex: number;
+  assetId: string;
+  mimeType: string;
+  previewText: string;
+  previewAssetId?: string | null;
+  /** Optional display hint used by the in-memory browser mock when the source card was already cleared. */
+  fileName?: string;
 }
 
 export interface CreateFolderAliasInput {
@@ -740,6 +773,8 @@ export interface WorkspaceGateway {
   importAsset(input: ImportAssetInput): Promise<AssetDto>;
   resolveAssetPath(assetId: string): Promise<string>;
   createImageCard(input: CreateImageCardInput): Promise<void>;
+  createEmbedCard(input: CreateEmbedCardInput): Promise<EmbedCardDto>;
+  cloneFileCard(input: CloneFileCardInput): Promise<FileCardDto>;
   createBoardShortcut(input: CreateBoardShortcutInput): Promise<BoardShortcutDto>;
   createFolderAlias(input: CreateFolderAliasInput): Promise<FilesystemAliasDto>;
   listFolderPreview(cardId: string, limit: number): Promise<FolderPreviewDto>;

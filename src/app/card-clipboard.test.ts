@@ -190,4 +190,85 @@ describe("buildPasteSpecs", () => {
     clearCardClipboard();
     expect(readCardClipboardConnectors()).toEqual([]);
   });
+
+  it("builds paste specs for embed (link) and file cards both standalone and inside groups", () => {
+    const fileAsset = { ...asset, id: "file-asset-1", fileName: "notes.md", mimeType: "text/markdown", filePath: "file-asset-1.md" };
+    const copied: CopiedCard[] = [
+      { kind: "group", sourceId: "g1", groupSourceId: null, dx: 0, dy: 0, width: 600, height: 400, title: "Docs", colorToken: "blue" },
+      {
+        kind: "embed",
+        sourceId: "e1",
+        groupSourceId: "g1",
+        dx: 24,
+        dy: 60,
+        width: 320,
+        height: 240,
+        sourceUrl: "https://example.com",
+        displayUrl: "example.com",
+        siteName: "Example",
+        title: "Example Site",
+        provider: null,
+        descriptionJson: { type: "doc" },
+        descriptionOrigin: "user",
+        previewAsset: asset,
+        faviconAsset: null,
+        previewOrigin: "fetched",
+        metadataStatus: "ready",
+        metadataError: null,
+      },
+      {
+        kind: "file",
+        sourceId: "f1",
+        groupSourceId: "g1",
+        dx: 360,
+        dy: 60,
+        width: 220,
+        height: 180,
+        asset: fileAsset,
+        previewText: "# Notes",
+        previewAsset: null,
+      },
+    ];
+    const plan = buildPastePlan(
+      copied,
+      [{ fromSourceId: "e1", toSourceId: "f1", colorToken: "default", arrowEnds: "end", label: "source" }],
+      { x: 100, y: 200 },
+      "board-dest",
+      4,
+      makeIdGen(),
+    );
+    expect(plan.specs.map((s) => s.kind)).toEqual(["embed", "file", "group"]);
+    expect(plan.specs[0]).toMatchObject({
+      kind: "embed",
+      boardId: "board-dest",
+      frame: { x: 124, y: 260, width: 320, height: 240 },
+      sourceUrl: "https://example.com",
+      previewAssetId: "asset-shared-1",
+      descriptionOrigin: "user",
+      metadataStatus: "ready",
+    });
+    expect(plan.specs[1]).toMatchObject({
+      kind: "file",
+      boardId: "board-dest",
+      frame: { x: 460, y: 260, width: 220, height: 180 },
+      assetId: "file-asset-1",
+      fileName: "notes.md",
+      previewText: "# Notes",
+    });
+    expect(plan.specs[2]).toMatchObject({
+      kind: "group",
+      memberIds: [plan.specs[0].id, plan.specs[1].id],
+    });
+    expect(plan.connectors).toEqual([
+      {
+        id: "new-4",
+        boardId: "board-dest",
+        fromCardId: plan.specs[0].id,
+        toCardId: plan.specs[1].id,
+        colorToken: "default",
+        arrowEnds: "end",
+        label: "source",
+      },
+    ]);
+  });
 });

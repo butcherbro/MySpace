@@ -9,6 +9,7 @@ import type {
   CardDto,
   ConnectorDto,
   EmbedCardDto,
+  FileCardDto,
   GroupCardDto,
   ImageCardDto,
   NoteCardDto,
@@ -139,10 +140,21 @@ export function useCopyActions(options: CopyActionsOptions): CopyActionsControll
       const selected = expandedIds
         .map((id) => cards.find((c) => c.id === id))
         .filter(
-          (c): c is NoteCardDto | ImageCardDto | BoardPortalDto | BoardShortcutDto | GroupCardDto =>
+          (
+            c,
+          ): c is
+            | NoteCardDto
+            | ImageCardDto
+            | EmbedCardDto
+            | FileCardDto
+            | BoardPortalDto
+            | BoardShortcutDto
+            | GroupCardDto =>
             c != null &&
             (c.kind === "note" ||
               c.kind === "image" ||
+              c.kind === "embed" ||
+              c.kind === "file" ||
               c.kind === "board_portal" ||
               c.kind === "group" ||
               // A broken shortcut has no target to copy.
@@ -183,6 +195,43 @@ export function useCopyActions(options: CopyActionsOptions): CopyActionsControll
               asset: c.asset,
               captionJson: c.captionJson,
               captionPlainText: c.captionPlainText,
+            };
+          }
+          if (c.kind === "embed") {
+            return {
+              kind: "embed",
+              sourceId: c.id,
+              groupSourceId,
+              dx: c.frame.x - minX,
+              dy: c.frame.y - minY,
+              width: c.frame.width,
+              height: c.frame.height,
+              sourceUrl: c.sourceUrl,
+              displayUrl: c.displayUrl,
+              siteName: c.siteName,
+              title: c.title,
+              provider: c.provider,
+              descriptionJson: c.descriptionJson,
+              descriptionOrigin: c.descriptionOrigin,
+              previewAsset: c.previewAsset,
+              faviconAsset: c.faviconAsset,
+              previewOrigin: c.previewOrigin,
+              metadataStatus: c.metadataStatus,
+              metadataError: c.metadataError,
+            };
+          }
+          if (c.kind === "file") {
+            return {
+              kind: "file",
+              sourceId: c.id,
+              groupSourceId,
+              dx: c.frame.x - minX,
+              dy: c.frame.y - minY,
+              width: c.frame.width,
+              height: c.frame.height,
+              asset: c.asset,
+              previewText: c.previewText,
+              previewAsset: c.previewAsset,
             };
           }
           if (c.kind === "board_shortcut") {
@@ -228,6 +277,7 @@ export function useCopyActions(options: CopyActionsOptions): CopyActionsControll
             toSourceId: conn.toCardId,
             colorToken: conn.colorToken,
             arrowEnds: conn.arrowEnds,
+            ...(conn.label !== null ? { label: conn.label } : {}),
           }));
         setCardClipboard(copied, copiedConnectors);
       }

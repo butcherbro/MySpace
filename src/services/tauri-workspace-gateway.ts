@@ -21,10 +21,12 @@ import type {
   BoardSnapshot,
   BoardSummary,
   CardDto,
+  CloneFileCardInput,
   ConvertNoteToEmbedInput,
   CopyImageCardsInput,
   CreateBoardShortcutInput,
   CreateChildBoardInput,
+  CreateEmbedCardInput,
   DuplicateBoardInput,
   DuplicateBoardReceipt,
   CreateFileCardInput,
@@ -156,6 +158,16 @@ export class TauriWorkspaceGateway implements WorkspaceGateway {
 
   createImageCard(input: CreateImageCardInput): Promise<void> {
     return invoke<void>("create_image_card", { input });
+  }
+
+  async createEmbedCard(input: CreateEmbedCardInput): Promise<EmbedCardDto> {
+    const embed = await invoke<Omit<EmbedCardDto, "kind">>("create_embed_card", { input });
+    return { ...embed, kind: "embed" };
+  }
+
+  async cloneFileCard(input: CloneFileCardInput): Promise<FileCardDto> {
+    const card = await invoke<Omit<FileCardDto, "kind">>("clone_file_card", { input });
+    return { ...card, kind: "file" };
   }
 
   createBoardShortcut(input: CreateBoardShortcutInput): Promise<BoardShortcutDto> {

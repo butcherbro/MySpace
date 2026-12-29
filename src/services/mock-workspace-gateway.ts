@@ -10,6 +10,7 @@ import type {
   CardDto,
   CardReceipt,
   CardsReceipt,
+  CloneFileCardInput,
   ConnectorArrowEnds,
   ConnectorDto,
   ConvertNoteToEmbedInput,
@@ -17,6 +18,7 @@ import type {
   CreateBoardShortcutInput,
   CreateChildBoardInput,
   CreateConnectorInput,
+  CreateEmbedCardInput,
   CreateGroupInput,
   GroupCardDto,
   GroupCreatedReceipt,
@@ -545,7 +547,7 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       toCardId: input.toCardId,
       colorToken,
       arrowEnds,
-      label: null,
+      label: input.label ?? null,
       revision: 1,
       createdAt: now,
       updatedAt: now,
@@ -1018,6 +1020,27 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
     return Promise.resolve(`/tmp/mock-assets/${assetId}.bin`);
   }
 
+  private lookupMockAsset(assetId: string | null | undefined): AssetDto | null {
+    if (!assetId) return null;
+    const allCards = [
+      ...this.snapshot.cards,
+      ...this.snapshot.unsortedCards,
+      ...[...this.trashBatches.values()].flatMap((b) => b.cards),
+    ];
+    for (const c of allCards) {
+      if (c.kind === "image" && c.asset.id === assetId) return structuredClone(c.asset);
+      if (c.kind === "file") {
+        if (c.asset.id === assetId) return structuredClone(c.asset);
+        if (c.previewAsset?.id === assetId) return structuredClone(c.previewAsset);
+      }
+      if (c.kind === "embed") {
+        if (c.previewAsset?.id === assetId) return structuredClone(c.previewAsset);
+        if (c.faviconAsset?.id === assetId) return structuredClone(c.faviconAsset);
+      }
+    }
+    return null;
+  }
+
   createImageCard(input: CreateImageCardInput): Promise<void> {
     const card = {
       kind: "image" as const,
@@ -1028,7 +1051,7 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
       revision: 1,
       groupId: null,
       createdAt: Date.now(),
-      asset: {
+      asset: this.lookupMockAsset(input.assetId) ?? {
         id: input.assetId,
         fileName: "",
         mimeType: "",
@@ -1043,6 +1066,71 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
     };
     this.snapshot.cards.push(card);
     return Promise.resolve();
+  }
+
+  createEmbedCard(input: CreateEmbedCardInput): Promise<EmbedCardDto> {
+    if (!this.boards.has(input.boardId)) {
+      return Promise.reject({ code: "not_found", message: `board ${input.boardId}` });
+    }
+    const previewAsset = this.lookupMockAsset(input.previewAssetId);
+    const faviconAsset = this.lookupMockAsset(input.faviconAssetId);
+    const card: EmbedCardDto = {
+      kind: "embed",
+      id: input.id,
+      boardId: input.boardId,
+      frame: { ...input.frame },
+      zIndex: input.zIndex,
+      revision: 1,
+      groupId: null,
+      createdAt: Date.now(),
+      sourceUrl: input.sourceUrl,
+      displayUrl: input.displayUrl,
+      siteName: input.siteName ?? null,
+      title: input.title,
+      provider: input.provider ?? null,
+      descriptionJson: structuredClone(input.descriptionJson),
+      descriptionPlainText: documentToPlainText(input.descriptionJson),
+      descriptionOrigin: input.descriptionOrigin ?? null,
+      faviconAsset,
+      previewAsset,
+      previewOrigin: previewAsset ? (input.previewOrigin ?? null) : null,
+      metadataStatus: input.metadataStatus,
+      metadataError: input.metadataError ?? null,
+    };
+    this.snapshot.cards.push(card);
+    return Promise.resolve(structuredClone(card));
+  }
+
+  cloneFileCard(input: CloneFileCardInput): Promise<FileCardDto> {
+    if (!this.boards.has(input.boardId)) {
+      return Promise.reject({ code: "not_found", message: `board ${input.boardId}` });
+    }
+    const asset = this.lookupMockAsset(input.assetId) ?? {
+      id: input.assetId,
+      fileName: input.fileName ?? `${input.assetId}.bin`,
+      mimeType: input.mimeType,
+      width: null,
+      height: null,
+      sizeBytes: 0,
+      filePath: `${input.assetId}.bin`,
+      sha256: null,
+    };
+    const previewAsset = this.lookupMockAsset(input.previewAssetId);
+    const card: FileCardDto = {
+      kind: "file",
+      id: input.id,
+      boardId: input.boardId,
+      frame: { ...input.frame },
+      zIndex: input.zIndex,
+      revision: 1,
+      groupId: null,
+      createdAt: Date.now(),
+      asset,
+      previewText: input.previewText,
+      previewAsset,
+    };
+    this.snapshot.cards.push(card);
+    return Promise.resolve(structuredClone(card));
   }
 
   createBoardShortcut(input: CreateBoardShortcutInput): Promise<BoardShortcutDto> {

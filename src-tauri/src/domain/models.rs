@@ -525,6 +525,9 @@ pub struct CreateConnectorInput {
     /// По умолчанию `end`.
     #[serde(default)]
     pub arrow_ends: Option<String>,
+    /// Необязательная текстовая подпись (например, при вставке скопированной группы).
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 /// Ввод правки коннектора; отсутствующие поля не меняются.
@@ -553,6 +556,53 @@ where
     D: serde::Deserializer<'de>,
 {
     Option::<String>::deserialize(deserializer).map(Some)
+}
+
+/// Input for pasting/cloning an embed (Link) card from a clipboard snapshot,
+/// preserving its enriched metadata, user/site description, and shared preview
+/// / favicon assets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateEmbedCardInput {
+    pub id: String,
+    pub board_id: String,
+    pub frame: Frame,
+    pub z_index: i64,
+    pub source_url: String,
+    pub display_url: String,
+    #[serde(default)]
+    pub site_name: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+    pub description_json: Value,
+    #[serde(default)]
+    pub description_origin: Option<String>,
+    #[serde(default)]
+    pub preview_asset_id: Option<String>,
+    #[serde(default)]
+    pub favicon_asset_id: Option<String>,
+    #[serde(default)]
+    pub preview_origin: Option<String>,
+    pub metadata_status: String,
+    #[serde(default)]
+    pub metadata_error: Option<String>,
+}
+
+/// Input for pasting/cloning a File Card referencing an already-imported
+/// managed asset (copy-in model: the file on disk is shared, never duplicated).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneFileCardInput {
+    pub id: String,
+    pub board_id: String,
+    pub frame: Frame,
+    pub z_index: i64,
+    pub asset_id: String,
+    pub mime_type: String,
+    pub preview_text: String,
+    #[serde(default)]
+    pub preview_asset_id: Option<String>,
 }
 
 /// Input for creating a note card.

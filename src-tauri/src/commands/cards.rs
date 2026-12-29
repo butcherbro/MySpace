@@ -9,10 +9,11 @@ use tauri::State;
 use crate::app::Workspace;
 use crate::domain::errors::WorkspaceError;
 use crate::domain::models::{
-    CardDto, CardReceipt, CardsReceipt, ConvertNoteToEmbedInput, CreateBoardShortcutInput,
-    CreateImageCardInput, CreateNoteInput, EmbedCardDto, MoveCardToBoardInput, MoveCardsInput,
-    MoveCardsToUnsortedInput, PlaceUnsortedCardInput, SetNoteColorInput, TextReceipt,
-    UpdateCardFrameInput, UpdateEmbedDescriptionInput, UpdateImageCaptionInput, UpdateNoteInput,
+    CardDto, CardReceipt, CardsReceipt, CloneFileCardInput, ConvertNoteToEmbedInput,
+    CreateBoardShortcutInput, CreateEmbedCardInput, CreateImageCardInput, CreateNoteInput,
+    EmbedCardDto, MoveCardToBoardInput, MoveCardsInput, MoveCardsToUnsortedInput,
+    PlaceUnsortedCardInput, SetNoteColorInput, TextReceipt, UpdateCardFrameInput,
+    UpdateEmbedDescriptionInput, UpdateImageCaptionInput, UpdateNoteInput,
 };
 use crate::domain::mutation::Mutation;
 use crate::repositories::workspace_repository;
@@ -44,6 +45,34 @@ pub async fn create_image_card(
         ws.apply(Mutation::CreateImageCard(input))
             .await?
             .into_unit()
+    })
+    .await
+}
+
+/// Creates a Link Card (`embed`) from a copied clipboard snapshot.
+#[tauri::command]
+pub async fn create_embed_card(
+    ws: State<'_, Workspace>,
+    input: CreateEmbedCardInput,
+) -> Result<EmbedCardDto, WorkspaceError> {
+    let ws = ws.inner().clone();
+    instrument_async("create_embed_card", async move {
+        ws.apply(Mutation::CreateEmbedCard(input))
+            .await?
+            .into_embed()
+    })
+    .await
+}
+
+/// Clones a File Card (`file`) referencing an existing managed asset.
+#[tauri::command]
+pub async fn clone_file_card(
+    ws: State<'_, Workspace>,
+    input: CloneFileCardInput,
+) -> Result<CardDto, WorkspaceError> {
+    let ws = ws.inner().clone();
+    instrument_async("clone_file_card", async move {
+        ws.apply(Mutation::CloneFileCard(input)).await?.into_card()
     })
     .await
 }

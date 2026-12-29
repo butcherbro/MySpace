@@ -1622,3 +1622,100 @@ fn file_card_projection_carries_the_generated_thumbnail() {
         Some("thumb".to_string())
     );
 }
+
+#[test]
+fn create_embed_card_and_clone_file_card_share_assets_and_index_in_search() {
+    let mut conn = open_in_memory().unwrap();
+    bootstrap::bootstrap(&mut conn).unwrap();
+    let board_id = root_board_id(&conn);
+
+    conn.execute(
+        "INSERT INTO assets (id, file_path, mime_type, file_name, width, height, size_bytes, created_at)
+         VALUES ('a-prev', 'a-prev.png', 'image/png', 'prev.png', 400, 220, 900, 1),
+                ('a-file', 'a-file.md', 'text/markdown', 'architecture.md', NULL, NULL, 512, 1)",
+        [],
+    )
+    .unwrap();
+
+    let embed = workspace_repository::create_embed_card(
+        &mut conn,
+        &myspace_lib::domain::models::CreateEmbedCardInput {
+            id: "embed-clone-1".into(),
+            board_id: board_id.clone(),
+            frame: Frame {
+                x: 40.0,
+                y: 80.0,
+                width: 320.0,
+                height: 240.0,
+            },
+            z_index: 2,
+            source_url: "https://rust-lang.org".into(),
+            display_url: "rust-lang.org".into(),
+            site_name: Some("Rust".into()),
+            title: "Rust Programming Language".into(),
+            provider: None,
+            description_json: serde_json::json!({
+                "type": "doc",
+                "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "fearless concurrency" }] }]
+            }),
+            description_origin: Some("user".into()),
+            preview_asset_id: Some("a-prev".into()),
+            favicon_asset_id: Some("missing-favicon-falls-back-to-none".into()),
+            preview_origin: Some("fetched".into()),
+            metadata_status: "ready".into(),
+            metadata_error: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(embed.id, "embed-clone-1");
+    assert_eq!(embed.description_plain_text, "fearless concurrency");
+    assert_eq!(
+        embed.preview_asset.as_ref().map(|a| a.id.as_str()),
+        Some("a-prev")
+    );
+    assert_eq!(embed.favicon_asset, None);
+
+    let cloned_file = workspace_repository::clone_file_card(
+        &mut conn,
+        &myspace_lib::domain::models::CloneFileCardInput {
+            id: "file-clone-1".into(),
+            board_id: board_id.clone(),
+            frame: Frame {
+                x: 400.0,
+                y: 80.0,
+                width: 280.0,
+                height: 180.0,
+            },
+            z_index: 3,
+            asset_id: "a-file".into(),
+            mime_type: "text/markdown".into(),
+            preview_text: "# Single-writer funnel".into(),
+            preview_asset_id: Some("a-prev".into()),
+        },
+    )
+    .unwrap();
+    match cloned_file {
+        CardDto::File(f) => {
+            assert_eq!(f.asset.id, "a-file");
+            assert_eq!(f.asset.file_name, "architecture.md");
+            assert_eq!(
+                f.preview_asset.as_ref().map(|a| a.id.as_str()),
+                Some("a-prev")
+            );
+        }
+        other => panic!("expected File card, got {other:?}"),
+    }
+
+    assert_eq!(
+        workspace_repository::search_workspace(&conn, "fearless")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        workspace_repository::search_workspace(&conn, "architecture")
+            .unwrap()
+            .len(),
+        1
+    );
+}

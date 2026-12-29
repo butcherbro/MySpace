@@ -256,6 +256,8 @@ pub fn run() {
             commands::cards::create_note,
             commands::cards::read_card,
             commands::cards::create_image_card,
+            commands::cards::create_embed_card,
+            commands::cards::clone_file_card,
             commands::cards::create_board_shortcut,
             commands::cards::update_note,
             commands::cards::set_note_color,

@@ -313,6 +313,7 @@ fn populate(a: &Replica) -> Fixture {
         to_card_id: image.clone(),
         color_token: Some("blue".into()),
         arrow_ends: None,
+        label: None,
     }));
     Fixture {
         board,
@@ -1963,6 +1964,7 @@ fn moving_a_group_and_its_internal_connector_syncs_to_a_peer() {
         to_card_id: n2.clone(),
         color_token: None,
         arrow_ends: None,
+        label: None,
     }));
 
     // Initial sync to peer B.

@@ -64,12 +64,11 @@ export const CARD_KIND_INFO: Record<CardKind, CardKindInfo> = {
   note: { isLeaf: true, trashKind: "note", clipboard: "structured", paste: true },
   board_portal: { isLeaf: false, trashKind: "board_portal", clipboard: "structured", paste: true },
   image: { isLeaf: true, trashKind: "image", clipboard: "structured", paste: true },
-  embed: { isLeaf: true, trashKind: "embed", clipboard: "none", paste: false },
+  embed: { isLeaf: true, trashKind: "embed", clipboard: "structured", paste: true },
   filesystem_alias: { isLeaf: true, trashKind: "filesystem_alias", clipboard: "none", paste: false },
-  file: { isLeaf: true, trashKind: "file", clipboard: "none", paste: false },
+  file: { isLeaf: true, trashKind: "file", clipboard: "structured", paste: true },
   board_shortcut: { isLeaf: true, trashKind: "board_shortcut", clipboard: "structured", paste: true },
-  // Группа (ADR-0013) — лист, как ярлык; копирование/вставка рамки в v1 не поддержаны.
-  group: { isLeaf: true, trashKind: "group", clipboard: "none", paste: false },
+  group: { isLeaf: true, trashKind: "group", clipboard: "structured", paste: true },
 };
 
 /** Kinds that can be copied into the internal card clipboard (App.tsx's Cmd+C). */

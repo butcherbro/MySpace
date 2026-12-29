@@ -6,8 +6,11 @@ import type {
   BoardShortcutDto,
   ConnectorArrowEnds,
   ConnectorDto,
+  EmbedCardDto,
+  FileCardDto,
   Frame,
   GroupCreatedReceipt,
+  LinkMetadataStatus,
   WorkspaceGateway,
 } from "../services/workspace-gateway";
 import type { WorkspaceCommand } from "./workspace-command";
@@ -34,6 +37,39 @@ export interface PasteImageSpec {
   assetId: string;
   captionJson: unknown;
   captionPlainText: string;
+}
+
+export interface PasteEmbedSpec {
+  kind: "embed";
+  id: string;
+  boardId: string;
+  frame: Frame;
+  zIndex: number;
+  sourceUrl: string;
+  displayUrl: string;
+  siteName: string | null;
+  title: string;
+  provider: string | null;
+  descriptionJson: unknown;
+  descriptionOrigin: "user" | "site" | null;
+  previewAssetId: string | null;
+  faviconAssetId: string | null;
+  previewOrigin: "fetched" | "custom" | null;
+  metadataStatus: LinkMetadataStatus;
+  metadataError: string | null;
+}
+
+export interface PasteFileSpec {
+  kind: "file";
+  id: string;
+  boardId: string;
+  frame: Frame;
+  zIndex: number;
+  assetId: string;
+  fileName: string;
+  mimeType: string;
+  previewText: string;
+  previewAssetId: string | null;
 }
 
 /**
@@ -85,25 +121,23 @@ export interface PasteConnectorSpec {
   toCardId: string;
   colorToken: string;
   arrowEnds: ConnectorArrowEnds;
+  label?: string | null;
 }
 
 export type PasteCardSpec =
   | PasteNoteSpec
   | PasteImageSpec
+  | PasteEmbedSpec
+  | PasteFileSpec
   | PasteBoardSpec
   | PasteShortcutSpec
   | PasteGroupSpec;
 
-/**
- * Maps a paste spec's own `kind` (which names the clipboard shape, e.g.
- * "board" for a duplicated Board Portal) to the `TrashItem` kind its created
- * card/board is trashed as on undo — a registry lookup in place of a
- * hand-written switch, kept alongside `PasteCardSpec` since the two kind
- * vocabularies (spec-shape vs. persisted card kind) only line up here.
- */
 const PASTE_KIND_TO_TRASH_KIND: Record<PasteCardSpec["kind"], TrashItem["kind"]> = {
   note: "note",
   image: "image",
+  embed: "embed",
+  file: "file",
   board: "board_portal",
   shortcut: "board_shortcut",
   group: "group",
@@ -132,6 +166,10 @@ export interface PasteCardsResult {
   /** Pasted shortcuts (todo.md №17), same reasoning as `portals`: the
    * target board's live identity is backend-assigned, not client-predicted. */
   shortcuts: BoardShortcutDto[];
+  /** Pasted Link Cards (`embed`), carrying their authoritative asset projections. */
+  embeds?: EmbedCardDto[];
+  /** Pasted File Cards (`file`), carrying their authoritative asset projections. */
+  files?: FileCardDto[];
   /** Pasted groups (ADR-0013), carrying each member's post-group revision. */
   groups: GroupCreatedReceipt[];
   /** Pasted internal connectors whose endpoints both landed in this batch. */
@@ -155,10 +193,12 @@ export class PasteCardsCommand implements WorkspaceCommand<PasteCardsResult> {
     if (this.trashBatchId) {
       await gateway.restoreTrashBatch(this.trashBatchId);
       this.trashBatchId = null;
-      return { portals: [], shortcuts: [], groups: [], connectors: [] };
+      return { portals: [], shortcuts: [], embeds: [], files: [], groups: [], connectors: [] };
     }
     const portals: BoardPortalDto[] = [];
     const shortcuts: BoardShortcutDto[] = [];
+    const embeds: EmbedCardDto[] = [];
+    const files: FileCardDto[] = [];
     const groups: GroupCreatedReceipt[] = [];
     const connectors: ConnectorDto[] = [];
     for (const spec of this.specs) {
@@ -182,6 +222,39 @@ export class PasteCardsCommand implements WorkspaceCommand<PasteCardsResult> {
           assetId: spec.assetId,
           captionJson: spec.captionJson,
         });
+      } else if (spec.kind === "embed") {
+        const created = await gateway.createEmbedCard({
+          id: spec.id,
+          boardId: spec.boardId,
+          frame: spec.frame,
+          zIndex: spec.zIndex,
+          sourceUrl: spec.sourceUrl,
+          displayUrl: spec.displayUrl,
+          siteName: spec.siteName,
+          title: spec.title,
+          provider: spec.provider,
+          descriptionJson: spec.descriptionJson,
+          descriptionOrigin: spec.descriptionOrigin,
+          previewAssetId: spec.previewAssetId,
+          faviconAssetId: spec.faviconAssetId,
+          previewOrigin: spec.previewOrigin,
+          metadataStatus: spec.metadataStatus,
+          metadataError: spec.metadataError,
+        });
+        embeds.push(created);
+      } else if (spec.kind === "file") {
+        const created = await gateway.cloneFileCard({
+          id: spec.id,
+          boardId: spec.boardId,
+          frame: spec.frame,
+          zIndex: spec.zIndex,
+          assetId: spec.assetId,
+          fileName: spec.fileName,
+          mimeType: spec.mimeType,
+          previewText: spec.previewText,
+          previewAssetId: spec.previewAssetId,
+        });
+        files.push(created);
       } else if (spec.kind === "shortcut") {
         const created = await gateway.createBoardShortcut({
           id: spec.id,
@@ -221,10 +294,11 @@ export class PasteCardsCommand implements WorkspaceCommand<PasteCardsResult> {
         toCardId: conn.toCardId,
         colorToken: conn.colorToken,
         arrowEnds: conn.arrowEnds,
+        ...(conn.label !== undefined ? { label: conn.label } : {}),
       });
       connectors.push(created);
     }
-    return { portals, shortcuts, groups, connectors };
+    return { portals, shortcuts, embeds, files, groups, connectors };
   }
 
   async undo(gateway: WorkspaceGateway): Promise<void> {
