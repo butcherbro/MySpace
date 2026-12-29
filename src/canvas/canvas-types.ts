@@ -57,6 +57,12 @@ export interface CanvasCard {
    * и без него открытая заметка остаётся на экране прежнего цвета.
    */
   colorToken?: string;
+  /**
+   * True when every asset referenced by the card has its blob on disk (`false`
+   * while LAN sync is still fetching a blob). Re-render key because blob arrival
+   * does not bump card `revision`.
+   */
+  assetBlobsReady?: boolean;
 }
 
 /** A point in board-space coordinates. */

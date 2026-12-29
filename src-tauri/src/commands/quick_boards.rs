@@ -16,7 +16,10 @@ pub async fn list_quick_boards(
 ) -> Result<Vec<QuickBoardDto>, WorkspaceError> {
     let ws = ws.inner().clone();
     instrument_async("list_quick_boards", async move {
-        ws.read(workspace_repository::list_quick_boards).await
+        let assets_dir = ws.paths().assets_dir();
+        let mut boards = ws.read(workspace_repository::list_quick_boards).await?;
+        crate::domain::asset_service::mark_quick_boards_blobs(&assets_dir, &mut boards);
+        Ok(boards)
     })
     .await
 }

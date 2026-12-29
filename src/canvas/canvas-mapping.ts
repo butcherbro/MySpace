@@ -105,7 +105,8 @@ export function canvasNodeInputsEqual(a: CanvasCard, b: CanvasCard): boolean {
     a.groupColorToken === b.groupColorToken &&
     // Смена цвета заметки не растит revision, поэтому без этого сравнения узел
     // не перестраивается и открытая заметка остаётся прежнего цвета.
-    a.colorToken === b.colorToken
+    a.colorToken === b.colorToken &&
+    a.assetBlobsReady === b.assetBlobsReady
   );
 }
 

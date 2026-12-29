@@ -157,6 +157,7 @@ fn read_text_preview_reads_a_bounded_head_of_large_files() {
         size_bytes: contents.len() as i64,
         file_path: "big.log".to_string(),
         sha256: None,
+        blob_available: None,
     };
 
     let limit = 8 * 1024;

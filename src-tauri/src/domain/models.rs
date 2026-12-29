@@ -406,6 +406,11 @@ pub struct AssetDto {
     /// keeps older JSON (without the field) deserialisable.
     #[serde(default)]
     pub sha256: Option<String>,
+    /// `Some(false)` when the asset metadata arrived via LAN sync before the
+    /// blob file landed in `assets/`; `Some(true)` once verified on disk;
+    /// `None` when disk presence was not checked (in-memory DB tests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob_available: Option<bool>,
 }
 
 /// A File Card: a text-like file copied into the managed asset store with a

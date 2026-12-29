@@ -359,6 +359,18 @@ function App() {
     groupTitle: c.kind === "group" ? c.title : undefined,
     groupColorToken: c.kind === "group" ? c.colorToken : undefined,
     colorToken: c.kind === "note" ? c.colorToken : undefined,
+    assetBlobsReady:
+      c.kind === "image"
+        ? c.asset.blobAvailable !== false
+        : c.kind === "file"
+          ? c.asset.blobAvailable !== false && c.previewAsset?.blobAvailable !== false
+          : c.kind === "embed"
+            ? c.previewAsset?.blobAvailable !== false && c.faviconAsset?.blobAvailable !== false
+            : c.kind === "board_portal"
+              ? c.target.coverAsset?.blobAvailable !== false
+              : c.kind === "board_shortcut"
+                ? c.target?.coverAsset?.blobAvailable !== false
+                : undefined,
   })), [state.cards]);
   const cardsById = useMemo(() => new Map(state.cards.map((c) => [c.id, c])), [state.cards]);
   const canvasConnectors: CanvasConnector[] = useMemo(() => state.connectors.map((c) => ({

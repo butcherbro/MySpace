@@ -178,6 +178,35 @@ export const initialState: CurrentBoardState = {
   errorOutlivesBoardSwitch: false,
 };
 
+function syncAssetBlobFlag(held: AssetDto | null, fresh: AssetDto | null): AssetDto | null {
+  if (!held || !fresh || held.id !== fresh.id || fresh.blobAvailable === undefined) return held;
+  return held.blobAvailable === fresh.blobAvailable
+    ? held
+    : { ...held, blobAvailable: fresh.blobAvailable };
+}
+
+function mergeBlobAvailability(held: CardDto, fresh: CardDto): CardDto {
+  if (held.kind === "image" && fresh.kind === "image") {
+    const asset = syncAssetBlobFlag(held.asset, fresh.asset)!;
+    return asset === held.asset ? held : { ...held, asset };
+  }
+  if (held.kind === "file" && fresh.kind === "file") {
+    const asset = syncAssetBlobFlag(held.asset, fresh.asset)!;
+    const previewAsset = syncAssetBlobFlag(held.previewAsset, fresh.previewAsset);
+    return asset === held.asset && previewAsset === held.previewAsset
+      ? held
+      : { ...held, asset, previewAsset };
+  }
+  if (held.kind === "embed" && fresh.kind === "embed") {
+    const previewAsset = syncAssetBlobFlag(held.previewAsset, fresh.previewAsset);
+    const faviconAsset = syncAssetBlobFlag(held.faviconAsset, fresh.faviconAsset);
+    return previewAsset === held.previewAsset && faviconAsset === held.faviconAsset
+      ? held
+      : { ...held, previewAsset, faviconAsset };
+  }
+  return held;
+}
+
 export function reducer(
   state: CurrentBoardState,
   action: CurrentBoardAction,
@@ -223,7 +252,7 @@ export function reducer(
               if (removed.has(c.id)) return [];
               if (!keepHeld.has(c.id)) return [c];
               const own = held.get(c.id);
-              return own ? [own] : [];
+              return own ? [mergeBlobAvailability(own, c)] : [];
             }),
             ...[...held.values()].filter(
               (c) =>

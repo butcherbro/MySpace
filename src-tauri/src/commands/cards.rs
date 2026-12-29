@@ -219,8 +219,12 @@ pub async fn read_card(
 ) -> Result<CardDto, WorkspaceError> {
     let ws = ws.inner().clone();
     instrument_async("read_card", async move {
-        ws.read(move |conn| workspace_repository::load_card(conn, &card_id))
-            .await
+        let assets_dir = ws.paths().assets_dir();
+        let mut card = ws
+            .read(move |conn| workspace_repository::load_card(conn, &card_id))
+            .await?;
+        crate::domain::asset_service::mark_card_blobs(&assets_dir, &mut card);
+        Ok(card)
     })
     .await
 }

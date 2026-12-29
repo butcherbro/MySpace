@@ -250,4 +250,19 @@ describe("ImageCard", () => {
     expect(screen.getByTestId("image-card")).toHaveClass("image-card--error");
     expect(screen.getByText("boom")).toBeInTheDocument();
   });
+
+  it("shows a Waiting for file placeholder instead of a broken image while LAN sync fetches the blob", () => {
+    const base = makeImage();
+    render(
+      <ImageCard
+        image={{ ...base, asset: { ...base.asset, blobAvailable: false } }}
+        onUpdate={vi.fn().mockResolvedValue(undefined)}
+        onResize={vi.fn()}
+        onContextMenu={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("asset-waiting")).toHaveTextContent("Waiting for file…");
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
 });

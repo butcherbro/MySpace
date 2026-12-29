@@ -194,6 +194,11 @@ export interface AssetDto {
   filePath: string;
   /** Content hash used for dedup on import; absent on assets predating it. */
   sha256?: string | null;
+  /**
+   * `false` when metadata synced over LAN before the blob file finished downloading;
+   * `true` or `undefined` when available on disk.
+   */
+  blobAvailable?: boolean;
 }
 
 /** An image card: a static image plus an editable rich-text caption. */

@@ -508,6 +508,11 @@ pub async fn open_file_card(
 
         tokio::task::spawn_blocking(move || {
             let asset_path = asset_service::asset_abs_path(&asset_dir, &asset_file);
+            if !asset_path.is_file() {
+                return Err(WorkspaceError::NotFound(
+                    "file is still syncing from another device; try again in a moment".into(),
+                ));
+            }
             open_with_system(&asset_path)
         })
         .await
@@ -540,7 +545,13 @@ pub async fn reveal_file_card(
             let target = if !source.is_empty() && Path::new(&source).exists() {
                 PathBuf::from(source)
             } else {
-                asset_service::asset_abs_path(&asset_dir, &asset_file)
+                let managed = asset_service::asset_abs_path(&asset_dir, &asset_file);
+                if !managed.is_file() {
+                    return Err(WorkspaceError::NotFound(
+                        "file is still syncing from another device; try again in a moment".into(),
+                    ));
+                }
+                managed
             };
             reveal_with_system(&target)
         })

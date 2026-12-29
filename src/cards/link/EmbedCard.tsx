@@ -150,12 +150,18 @@ export const EmbedCard = memo(function EmbedCard({
       }}
     >
       {previewAsset && embed.metadataStatus !== "pending" && (
-        <img
-          className="link-card__preview"
-          src={assetUrl(previewAsset.filePath)}
-          alt={embed.title}
-          onLoad={fitEnrichedContent}
-        />
+        previewAsset.blobAvailable === false ? (
+          <div className="link-card__preview-waiting" data-testid="asset-waiting" role="status">
+            Waiting for file…
+          </div>
+        ) : (
+          <img
+            className="link-card__preview"
+            src={assetUrl(previewAsset.filePath)}
+            alt={embed.title}
+            onLoad={fitEnrichedContent}
+          />
+        )
       )}
 
       <div className="link-card__body">
@@ -163,7 +169,7 @@ export const EmbedCard = memo(function EmbedCard({
           <div className="link-card__loading" role="status">Loading preview…</div>
         )}
         <div className="link-card__source">
-          {embed.faviconAsset && (
+          {embed.faviconAsset && embed.faviconAsset.blobAvailable !== false && (
             <img
               className="link-card__favicon"
               src={assetUrl(embed.faviconAsset.filePath)}

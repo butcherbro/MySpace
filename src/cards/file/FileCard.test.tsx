@@ -142,4 +142,27 @@ describe("FileCard", () => {
       "myspace-asset://localhost/thumb-1.png",
     );
   });
+
+  it("shows Waiting for file and disables Open while the file blob is still syncing over LAN", () => {
+    render(
+      <FileCard
+        file={fileCard({
+          asset: {
+            id: "asset-1",
+            filePath: "asset-1.html",
+            fileName: "page.html",
+            mimeType: "text/html",
+            width: null,
+            height: null,
+            sizeBytes: 512,
+            blobAvailable: false,
+          },
+        })}
+        {...props}
+      />,
+    );
+
+    expect(screen.getByTestId("asset-waiting")).toHaveTextContent("Waiting for file…");
+    expect(screen.getByRole("button", { name: "Open page.html" })).toBeDisabled();
+  });
 });

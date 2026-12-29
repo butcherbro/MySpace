@@ -35,6 +35,7 @@ pub fn list_quick_boards(conn: &Connection) -> Result<Vec<QuickBoardDto>, Worksp
                 size_bytes: row.get(10)?,
                 file_path: row.get(11)?,
                 sha256: row.get(12)?,
+                blob_available: None,
             })
         } else {
             None

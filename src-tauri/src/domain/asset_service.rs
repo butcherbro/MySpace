@@ -124,6 +124,7 @@ pub fn store_asset_bytes(
         size_bytes: bytes.len() as i64,
         file_path: relative,
         sha256: Some(sha256_hex(bytes)),
+        blob_available: Some(true),
     };
     insert_asset_row(conn, &asset)?;
     Ok(asset)
@@ -160,6 +161,7 @@ pub fn stage_asset_bytes(
             size_bytes: bytes.len() as i64,
             file_path: relative,
             sha256: Some(sha256_hex(bytes)),
+            blob_available: Some(true),
         },
         file_abs: dest,
     })
@@ -243,6 +245,7 @@ fn asset_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AssetDto> {
         size_bytes: row.get(5)?,
         file_path: row.get(6)?,
         sha256: row.get(7)?,
+        blob_available: None,
     })
 }
 
@@ -501,6 +504,7 @@ fn stage_copy(
             size_bytes: copied as i64,
             file_path: relative,
             sha256: Some(sha256),
+            blob_available: Some(true),
         },
     })
 }
@@ -738,6 +742,7 @@ pub fn stage_thumbnail(
                 size_bytes: bytes.len() as i64,
                 file_path: relative,
                 sha256: Some(sha256_hex(&bytes)),
+                blob_available: Some(true),
             },
         }))
     }
@@ -745,5 +750,104 @@ pub fn stage_thumbnail(
     {
         let _ = (asset_dir, source_path);
         Ok(None)
+    }
+}
+
+/// Stamps `blob_available` on an [`AssetDto`] from whether its file is currently
+/// present in `asset_dir`.
+pub fn mark_asset_blob(asset_dir: &Path, asset: &mut AssetDto) {
+    let available =
+        crate::is_safe_asset_name(&asset.file_path) && asset_dir.join(&asset.file_path).is_file();
+    asset.blob_available = Some(available);
+}
+
+fn mark_opt_asset_blob(asset_dir: &Path, asset: &mut Option<AssetDto>) {
+    if let Some(asset) = asset {
+        mark_asset_blob(asset_dir, asset);
+    }
+}
+
+pub fn mark_board_summary_blobs(asset_dir: &Path, board: &mut crate::domain::models::BoardSummary) {
+    mark_opt_asset_blob(asset_dir, &mut board.cover_asset);
+}
+
+pub fn mark_card_blobs(asset_dir: &Path, card: &mut crate::domain::models::CardDto) {
+    use crate::domain::models::CardDto;
+    match card {
+        CardDto::Image(img) => mark_asset_blob(asset_dir, &mut img.asset),
+        CardDto::File(file) => {
+            mark_asset_blob(asset_dir, &mut file.asset);
+            mark_opt_asset_blob(asset_dir, &mut file.preview_asset);
+        }
+        CardDto::Embed(embed) => {
+            mark_opt_asset_blob(asset_dir, &mut embed.preview_asset);
+            mark_opt_asset_blob(asset_dir, &mut embed.favicon_asset);
+        }
+        CardDto::BoardPortal(portal) => {
+            mark_opt_asset_blob(asset_dir, &mut portal.target.cover_asset);
+        }
+        CardDto::BoardShortcut(shortcut) => {
+            if let Some(target) = &mut shortcut.target {
+                mark_opt_asset_blob(asset_dir, &mut target.cover_asset);
+            }
+        }
+        CardDto::Note(_) | CardDto::FilesystemAlias(_) | CardDto::Group(_) => {}
+    }
+}
+
+pub fn mark_snapshot_blobs(asset_dir: &Path, snapshot: &mut crate::domain::models::BoardSnapshot) {
+    mark_board_summary_blobs(asset_dir, &mut snapshot.board);
+    for card in &mut snapshot.cards {
+        mark_card_blobs(asset_dir, card);
+    }
+    for card in &mut snapshot.unsorted_cards {
+        mark_card_blobs(asset_dir, card);
+    }
+}
+
+pub fn mark_quick_boards_blobs(
+    asset_dir: &Path,
+    quick_boards: &mut [crate::domain::models::QuickBoardDto],
+) {
+    for qb in quick_boards {
+        mark_opt_asset_blob(asset_dir, &mut qb.cover_asset);
+    }
+}
+
+pub fn mark_trash_blobs(asset_dir: &Path, summary: &mut crate::domain::models::TrashSummaryDto) {
+    for batch in &mut summary.batches {
+        for item in &mut batch.items {
+            mark_opt_asset_blob(asset_dir, &mut item.thumbnail_asset);
+        }
+    }
+}
+
+#[cfg(test)]
+mod blob_availability_tests {
+    use super::*;
+
+    #[test]
+    fn mark_asset_blob_flips_from_false_to_true_when_file_arrives_on_disk() {
+        let dir = std::env::temp_dir().join(format!("myspace-blob-test-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut asset = AssetDto {
+            id: "01990000-0000-7000-8000-000000000001".into(),
+            file_name: "photo.png".into(),
+            mime_type: "image/png".into(),
+            width: Some(100),
+            height: Some(80),
+            size_bytes: 4,
+            file_path: "01990000-0000-7000-8000-000000000001.png".into(),
+            sha256: None,
+            blob_available: None,
+        };
+
+        mark_asset_blob(&dir, &mut asset);
+        assert_eq!(asset.blob_available, Some(false));
+
+        std::fs::write(dir.join(&asset.file_path), b"data").unwrap();
+        mark_asset_blob(&dir, &mut asset);
+        assert_eq!(asset.blob_available, Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

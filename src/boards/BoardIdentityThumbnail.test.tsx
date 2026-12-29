@@ -71,4 +71,18 @@ describe("BoardIdentityThumbnail", () => {
     );
     expect(screen.getByText("Y")).toBeInTheDocument();
   });
+
+  it("falls back to the board color and symbol while the cover image blob is still syncing", () => {
+    render(
+      <BoardIdentityThumbnail
+        title="Design"
+        colorToken="moss"
+        symbol="🎨"
+        coverAsset={{ ...cover, blobAvailable: false }}
+        size="portal"
+      />,
+    );
+    expect(screen.getByText("🎨")).toBeInTheDocument();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
 });

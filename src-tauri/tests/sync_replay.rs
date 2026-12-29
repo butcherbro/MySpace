@@ -244,6 +244,7 @@ fn populate(a: &Replica) -> Fixture {
         size_bytes: 3,
         file_path: format!("{asset_id}.png"),
         sha256: Some(SHA.into()),
+        blob_available: None,
     }));
     let image = new_id();
     a.apply(Mutation::CreateImageCard(CreateImageCardInput {

@@ -94,6 +94,7 @@ export const ImageCard = memo(function ImageCard({
     setCaptionClipped(el.scrollHeight - el.clientHeight > 1);
   }, [editing, draft, image.captionJson, appliedWidth, appliedHeight]);
   useInnerWheelScroll(captionRef, editing);
+  const blobReady = image.asset.blobAvailable !== false;
   const src = assetUrl(image.asset.filePath);
 
   // Close the preview on Escape.
@@ -181,18 +182,25 @@ export const ImageCard = memo(function ImageCard({
         className="image-card__image"
         onDoubleClick={(e) => {
           e.stopPropagation();
-          setPreview(true);
+          if (blobReady) setPreview(true);
         }}
       >
-        <img
-          src={src}
-          alt={image.asset.fileName}
-          onLoad={(e) => {
-            const el = e.currentTarget;
-            imageAspectRatio.current =
-              el.naturalWidth > 0 && el.naturalHeight > 0 ? el.naturalWidth / el.naturalHeight : null;
-          }}
-        />
+        {blobReady ? (
+          <img
+            src={src}
+            alt={image.asset.fileName}
+            onLoad={(e) => {
+              const el = e.currentTarget;
+              imageAspectRatio.current =
+                el.naturalWidth > 0 && el.naturalHeight > 0 ? el.naturalWidth / el.naturalHeight : null;
+            }}
+          />
+        ) : (
+          <div className="image-card__waiting" data-testid="asset-waiting" role="status">
+            <span className="image-card__waiting-title">Waiting for file…</span>
+            <span className="image-card__waiting-name">{image.asset.fileName}</span>
+          </div>
+        )}
       </div>
       <div
         ref={captionRef}

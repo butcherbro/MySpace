@@ -26,6 +26,37 @@
   object-fit: contain;
 }
 
+.image-card__waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  box-sizing: border-box;
+  border: 1px dashed var(--edge-subtle);
+  border-radius: var(--radius-image);
+  text-align: center;
+  color: var(--ink-secondary);
+  font-family: var(--font-ui);
+}
+
+.image-card__waiting-title {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.image-card__waiting-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
 .image-card__caption {
   position: relative;
   /* Не больше половины карточки: длинная подпись не выдавливает картинку.
