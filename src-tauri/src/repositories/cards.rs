@@ -22,6 +22,7 @@ use crate::domain::plain_text::{
 
 use super::super::db;
 use super::immediate_tx;
+use super::placement::{Placer, GROUP_COLUMNS};
 
 /// Loads active cards of a board: every registered kind's
 /// [`CardKindHandler::load_many`](crate::domain::card_kind::CardKindHandler::load_many),
@@ -943,8 +944,6 @@ pub fn create_link_batch(
     )
 }
 
-/// Gap between cards stacked by an agent batch.
-const BATCH_GAP: f64 = 24.0;
 const BATCH_LINK_SIZE: (f64, f64) = (320.0, 240.0);
 /// Mirrors `NOTE_DEFAULT_WIDTH` / `NOTE_LONG_TEXT_WIDTH` / `LONG_TEXT_CHARS`
 /// in `src/cards/note/note-sizing.ts`, so an agent's note gets the width the
@@ -958,7 +957,7 @@ const BATCH_IMAGE_WIDTH: f64 = 320.0;
 
 /// Note frame for `text`: the paste width rule plus a height estimated from the
 /// wrapped line count. The card auto-grows on first render if the estimate is
-/// short; estimating keeps the next stacked card from being covered meanwhile.
+/// short; estimating keeps the next placed card from being covered meanwhile.
 fn batch_note_size(text: &str) -> (f64, f64) {
     let width = if text.trim().chars().count() >= BATCH_NOTE_LONG_CHARS {
         BATCH_NOTE_LONG_WIDTH
@@ -985,6 +984,28 @@ fn batch_image_size(width: Option<i64>, height: Option<i64>) -> (f64, f64) {
         }
         _ => (BATCH_IMAGE_WIDTH, 240.0),
     }
+}
+
+/// Frame size of a batch item, known before anything is inserted so the
+/// whole batch can be laid out as one block.
+fn batch_item_size(tx: &Connection, item: &BatchItem) -> Result<(f64, f64), WorkspaceError> {
+    Ok(match item {
+        BatchItem::Link { .. } => BATCH_LINK_SIZE,
+        BatchItem::Note { text, .. } => batch_note_size(text),
+        BatchItem::Image { asset_id, .. } => {
+            let size: Option<(Option<i64>, Option<i64>)> = tx
+                .query_row(
+                    "SELECT width, height FROM assets WHERE id = ?1",
+                    [asset_id.as_str()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((asset_width, asset_height)) = size else {
+                return Err(WorkspaceError::NotFound(asset_id.clone()));
+            };
+            batch_image_size(asset_width, asset_height)
+        }
+    })
 }
 
 /// Inserts the `cards` row every batch item starts with.
@@ -1048,24 +1069,28 @@ pub fn create_item_batch(
 
     let batch_id = uuid::Uuid::now_v7().to_string();
     let mut card_ids = Vec::with_capacity(input.items.len());
-    let mut next_y = next_card_y(&tx, &input.board_id);
+    let sizes = input
+        .items
+        .iter()
+        .map(|item| batch_item_size(&tx, item))
+        .collect::<Result<Vec<_>, _>>()?;
+    let spots = Placer::for_board(&tx, &input.board_id)?.place_group(&sizes, GROUP_COLUMNS);
     let to_json = |doc: &serde_json::Value| {
         serde_json::to_string(doc).map_err(|e| WorkspaceError::Database(e.to_string()))
     };
 
-    for item in &input.items {
+    for ((item, &(width, height)), &(x, y)) in input.items.iter().zip(&sizes).zip(&spots) {
         let z_index = card_ids.len() as i64;
-        let height = match item {
+        match item {
             BatchItem::Link {
                 id,
                 source_url,
                 title,
                 description,
             } => {
-                let (width, height) = BATCH_LINK_SIZE;
                 let frame = Frame {
-                    x: 40.0,
-                    y: next_y,
+                    x,
+                    y,
                     width,
                     height,
                 };
@@ -1093,13 +1118,11 @@ pub fn create_item_batch(
                         description_origin
                     ],
                 )?;
-                height
             }
             BatchItem::Note { id, text } => {
-                let (width, height) = batch_note_size(text);
                 let frame = Frame {
-                    x: 40.0,
-                    y: next_y,
+                    x,
+                    y,
                     width,
                     height,
                 };
@@ -1109,27 +1132,15 @@ pub fn create_item_batch(
                     "INSERT INTO note_cards (card_id, document_json, plain_text) VALUES (?1, ?2, ?3)",
                     params![id, to_json(&document)?, document_to_plain_text(&document)],
                 )?;
-                height
             }
             BatchItem::Image {
                 id,
                 asset_id,
                 caption,
             } => {
-                let size: Option<(Option<i64>, Option<i64>)> = tx
-                    .query_row(
-                        "SELECT width, height FROM assets WHERE id = ?1",
-                        [asset_id.as_str()],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
-                    .optional()?;
-                let Some((asset_width, asset_height)) = size else {
-                    return Err(WorkspaceError::NotFound(asset_id.clone()));
-                };
-                let (width, height) = batch_image_size(asset_width, asset_height);
                 let frame = Frame {
-                    x: 40.0,
-                    y: next_y,
+                    x,
+                    y,
                     width,
                     height,
                 };
@@ -1145,12 +1156,10 @@ pub fn create_item_batch(
                         document_to_plain_text(&caption_doc)
                     ],
                 )?;
-                height
             }
         };
 
         card_ids.push(item.id().to_string());
-        next_y += height + BATCH_GAP;
     }
 
     let card_ids_json =
@@ -1199,20 +1208,4 @@ pub fn load_batch_card_ids(
         Some(j) => Ok(Some(serde_json::from_str(&j).unwrap_or_default())),
         None => Ok(None),
     }
-}
-
-/// Returns the y coordinate for the next card on a board (cascade below the
-/// lowest existing card).
-fn next_card_y(conn: &Connection, board_id: &str) -> f64 {
-    let max_bottom: f64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(y + height), 0.0) FROM cards WHERE board_id = ?1 AND deleted_at IS NULL",
-            [board_id],
-            |r| r.get(0),
-        )
-        .unwrap_or(0.0);
-    if max_bottom <= 0.0 {
-        return 40.0;
-    }
-    max_bottom + 24.0
 }

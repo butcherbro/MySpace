@@ -221,6 +221,7 @@ Hand this section to an agent that will work with MySpace.
 | `read_card` `{card}` | One card, including its `boardId`. |
 | `create_board` `{title, parentBoard?}` | New board inside `parentBoard` (default Home). Returns `boardId`, `address`. |
 | `add_items` `{board, idempotencyKey, items}` | Adds cards in one batch. Returns `batchId`, `cardIds`, `cardAddresses`. |
+| `arrange_cards` `{board, groups, columns?}` | Regroups existing cards into tidy blocks; the app computes positions. Returns `moved`. |
 | `trash_batch` `{batchId}` | Moves a whole `add_items` batch to the app's Trash (restorable there). |
 
 `board` / `card` accept an address or a bare id.
@@ -249,7 +250,38 @@ Hand this section to an agent that will work with MySpace.
   opens the board; `title` is optional, `comment` shows under the preview.
 - **Images**: `path` (a local file) or `url` (public http(s), up to 8 MB). PNG, JPEG, GIF or
   WebP. The same picture added twice is stored once.
-- Items keep their order and are stacked below what is already on the board.
+- The app lays the cards out: one `add_items` call becomes one block of rows, up to four cards
+  per row in the order given, placed in free space next to what is already on the board and
+  never overlapping it. Send related items in one call so they stay together. Agents never
+  pass coordinates. New boards from `create_board` get a free spot on the parent board the
+  same way.
+
+### `arrange_cards`
+
+Tidies or sorts cards that are already on a board, when the user asks ("sort this board by
+topic", "put these three in a row").
+
+```json
+{
+  "board": "myspace://board/<id>",
+  "groups": [
+    ["myspace://card/<heading note>", "myspace://card/<a>", "myspace://card/<b>"],
+    ["myspace://card/<c>"]
+  ],
+  "columns": 1
+}
+```
+
+- Read the board first (`read_board`), decide the groups, list each group in display order.
+- Each group becomes one block of rows (`columns` cards per row, default 4); groups follow
+  each other in free space with a wider gap between them. Use `columns: 1` for one column
+  per topic.
+- Cards you do not list stay where they are; the arranged blocks go around them.
+- Listing a Canvas Group (`kind: "group"`) moves the group frame together with all of its
+  member cards; listing a single member card without its group pulls it out of that group.
+- To label a group, add a heading note with `add_items` and list it first in that group.
+- All moves are one step. If the user moved one of those cards at the same moment, the whole
+  call is rejected and nothing moves; read the board again and retry.
 
 ### Rules
 
@@ -268,4 +300,4 @@ Hand this section to an agent that will work with MySpace.
 | "cannot open the workspace … Start the MySpace app once" | The app never ran on this computer, or the agent uses another user account. Start MySpace once, or pass `--data-dir` with the folder that holds `workspace.sqlite3` (macOS `~/Library/Application Support/com.bro.myspace`, Windows `%APPDATA%\com.bro.myspace`; the `MYSPACE_DATA_DIR` variable does the same). |
 | The host lists no MySpace tools | Wrong path in `command`, or the host was not restarted. Run the command from the table with `--mcp` in a terminal: it should wait silently for input (Ctrl+C to quit). |
 | Unknown tool `--mcp` / the app window opens | The installed app is older than 0.2.6. Update it (it updates itself on start). |
-| Cards added but not visible | Look on the board you passed; new cards are stacked below the existing ones (scroll down). |
+| Cards added but not visible | Look on the board you passed; new cards fill the free space to the right of and below the existing ones. |

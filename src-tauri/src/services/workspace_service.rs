@@ -21,9 +21,10 @@ use crate::domain::link_metadata::{MetadataFetcher, ReqwestMetadataFetcher};
 use crate::domain::models::{
     AddQuickBoardInput, AssetDto, BoardSnapshot, BoardSummary, CardDto, CreateChildBoardInput,
     CreateFilesystemAliasInput, CreateItemBatchInput, CreateLinkBatchInput, CreateLinkBatchResult,
-    Frame, QuickBoardDto, ReorderQuickBoardsInput,
+    Frame, GroupAssignment, MoveCardItem, MoveCardsInput, QuickBoardDto, ReorderQuickBoardsInput,
 };
 use crate::domain::mutation::Mutation;
+use crate::repositories::placement::{self, ArrangeCard, Placer, Rect};
 use crate::repositories::workspace_repository;
 
 /// A resolved entity address of the form `myspace://<kind>/<id>`.
@@ -197,20 +198,105 @@ impl WorkspaceService {
     ) -> Result<String, WorkspaceError> {
         let board_id = uuid::Uuid::now_v7().to_string();
         let portal_card_id = uuid::Uuid::now_v7().to_string();
+        let (width, height) = (120.0, 112.0);
+        // Место считается до записи: два агента, создающие доски в одну
+        // миллисекунду, могут получить одну точку. Это косметика, данные целы.
+        let (x, y) = ws.read_blocking(|conn| {
+            Ok(Placer::for_board(conn, parent_board_id)?.place(width, height))
+        })?;
         ws.apply_blocking(Mutation::CreateChildBoard(CreateChildBoardInput {
             parent_board_id: parent_board_id.to_string(),
             board_id: board_id.clone(),
             portal_card_id,
             frame: Frame {
-                x: 100.0,
-                y: 100.0,
-                width: 120.0,
-                height: 112.0,
+                x,
+                y,
+                width,
+                height,
             },
             title: title.to_string(),
         }))?
         .into_unit()?;
         Ok(board_id)
+    }
+
+    /// Rearranges canvas cards of `board_id`: each group becomes one block of
+    /// rows (see [`placement::arrange_board`]), applied as one `MoveCards`
+    /// gesture. Canvas Groups (`kind = 'group'`) move together with their
+    /// transitive members; individual members pulled out of an unlisted group
+    /// detach from it. Returns how many cards moved.
+    pub fn arrange_cards(
+        ws: &Workspace,
+        board_id: &str,
+        groups: &[Vec<String>],
+        columns: usize,
+    ) -> Result<usize, WorkspaceError> {
+        let board_id_owned = board_id.to_string();
+        let rows: Vec<(ArrangeCard, i64)> = ws.read_blocking(move |conn| {
+            let board_live: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM boards WHERE id = ?1 AND deleted_at IS NULL",
+                [board_id_owned.as_str()],
+                |r| r.get(0),
+            )?;
+            if board_live == 0 {
+                return Err(WorkspaceError::NotFound(board_id_owned));
+            }
+            let mut stmt = conn.prepare(
+                "SELECT id, kind, group_id, revision, x, y, width, height FROM cards
+                 WHERE board_id = ?1 AND deleted_at IS NULL AND unsorted = 0",
+            )?;
+            let rows = stmt
+                .query_map([board_id_owned.as_str()], |r| {
+                    let kind: String = r.get(1)?;
+                    Ok((
+                        ArrangeCard {
+                            id: r.get(0)?,
+                            is_group: kind == "group",
+                            group_id: r.get(2)?,
+                            rect: Rect {
+                                x: r.get(4)?,
+                                y: r.get(5)?,
+                                width: r.get(6)?,
+                                height: r.get(7)?,
+                            },
+                        },
+                        r.get(3)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })?;
+        let revisions: std::collections::HashMap<&str, i64> =
+            rows.iter().map(|(c, rev)| (c.id.as_str(), *rev)).collect();
+        let board_cards: Vec<ArrangeCard> = rows.iter().map(|(c, _)| c.clone()).collect();
+        let moved = placement::arrange_board(&board_cards, groups, columns)
+            .map_err(WorkspaceError::ConstraintViolation)?;
+        // Ревизии прочитаны до записи: если пользователь двигал карточку в
+        // эту секунду, MoveCards откажет целиком, и его правка не затрётся.
+        let items: Vec<MoveCardItem> = moved
+            .into_iter()
+            .map(|m| MoveCardItem {
+                expected_revision: revisions.get(m.id.as_str()).copied().unwrap_or(0),
+                id: m.id,
+                frame: Frame {
+                    x: m.rect.x,
+                    y: m.rect.y,
+                    width: m.rect.width,
+                    height: m.rect.height,
+                },
+                group: if m.detach_group {
+                    Some(GroupAssignment { group_id: None })
+                } else {
+                    None
+                },
+            })
+            .collect();
+        let count = items.len();
+        if count > 0 {
+            ws.apply_blocking(Mutation::MoveCards(MoveCardsInput { cards: items }))?
+                .into_cards_receipt()?;
+        }
+        Ok(count)
     }
 
     /// Creates a batch of Link Cards (idempotent, durable batch) in a board.

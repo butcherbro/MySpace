@@ -8,6 +8,7 @@ pub mod connectors;
 pub mod devices;
 pub mod groups;
 pub mod move_selection;
+pub mod placement;
 pub mod quick_boards;
 pub mod receipts;
 pub mod search;
