@@ -7,17 +7,19 @@
 > Nothing here is a claim without a run behind it. When status changes, the
 > evidence in the report is refreshed in the same commit.
 
-## 2026-12-30 update (`v0.3.5`, read this first)
+## 2026-12-30 update (`v0.3.6`, read this first)
 
-`v0.3.4` is merged into `main` (`f756eb1`, PR `#70`) and tagged `v0.3.4`. Current release **`0.3.5`** (schema **v31**) lives on branch `feat/keychain-and-ux-polish` in `/Users/bro/Projects/MySpace`, moving the LAN sync mTLS private key out of SQLite `local_meta` into OS-protected storage (macOS Keychain / Windows DPAPI) with transparent migration, replacing full `PRAGMA integrity_check` + recursive `stat` walks in `list_backups` with an O(1) schema probe + manifest byte count, and displaying the active version in manual update checks. Ready to push, merge via PR into `main`, and tag `v0.3.5`.
+`v0.3.5` is merged into `main` (`a0ad438`, PR `#71`) and tagged `v0.3.5`. Current release **`0.3.6`** (schema **v31**) lives on branch `feat/remote-network-inbox` in `/Users/bro/Projects/MySpace`, delivering the **Remote Network Inbox (`ADR-0014`)**: a zero-Docker, zero-dependency Python 3 stdlib VPS transit queue + Telegram bot bridge (`relay/`), an outbound desktop drainer (`src-tauri/src/inbox/`) storing its `PULL_TOKEN` in macOS Keychain / Windows DPAPI, and the `Remote Inbox (Cloud & Telegram)` UI inside `ConnectAgentDialog` and `TrashDrawer`. Ready to push, merge via PR into `main`, and tag `v0.3.6`.
 
-Verified gates (`0.3.5`, 2026-12-30):
-- `npm run check` (`typecheck` + `lint` + `vitest`) — **123 files, 1245 tests passed** (0 lint errors/warnings)
+Verified gates (`0.3.6`, 2026-12-30):
+- `python3 relay/test_relay.py` — **4 tests passed** (capability separation, idempotent batch + raw binary upload + immediate blob unlink on `ack`, `507` disk quota cap, Telegram user allowlist & parser)
+- `npm run check` (`typecheck` + `lint` + `vitest`) — **124 files, 1248 tests passed** (0 lint errors/warnings)
 - `npm run test:e2e` (Playwright, cached Chromium) — **124 passed, 0 failed**
-- `cargo test --offline` — **540 passed, 0 failed, 11 ignored** (scale benchmarks / manual LAN & Keychain); `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean
-- `tauri build` — `myspace.app` `0.3.5` rebuilt, ad-hoc signed, verified with `codesign --verify --deep --strict`, and installed to `/Applications/myspace.app`
+- `cargo test --offline` — **544 passed, 0 failed, 11 ignored** (including live Python VPS relay ↔ Rust workspace round-trip); `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean
+- `tauri build` — `myspace.app` `0.3.6` rebuilt, ad-hoc signed, verified with `codesign --verify --deep --strict`, and installed to `/Applications/myspace.app`
 
-Post-P1 capabilities shipped through `0.3.5`:
+Post-P1 capabilities shipped through `0.3.6`:
+- **Remote Network Inbox for cloud agents & Telegram (`0.3.6`, ADR-0014)**: ~30 KB Python 3 stdlib + `systemd` VPS relay (`relay/myspace-inbox-relay.py`) with append-only `WRITE_TOKEN`, drain-only `PULL_TOKEN` (stored in macOS Keychain / Windows DPAPI), outbound Telegram `getUpdates` bridge with sender allowlist, hard `MAX_QUEUE_MB` disk cap + immediate purge on `ack`, deterministic card UUIDs + `mutation_receipts` idempotency, configurable target board (`Inbox` auto-created under Home by default) and placement (`canvas` grid or `unsorted` rail).
 - **LAN device sync S1–S3** (ADR-0011): change journal, HLC per-register LWW replay, dominance compaction, forward-compatibility deferral (`pending_changes.reason`), mTLS + mDNS discovery, SPAKE2 8-digit pairing (`0.3.1`), **`Waiting for file…` blob-sync placeholders** (`AssetDto.blobAvailable`, `0.3.4`), and **OS-protected mTLS private keys** (`sync::key_store`: macOS Keychain with `kSecAttrSynchronizable = false` and Windows DPAPI, with automatic migration & in-page scrubbing of legacy `local_meta.sync_tls_key_pem`, `0.3.5`).
 - **Instant backup listing (`0.3.5`)**: `list_backups` probes `sqlite_schema` in O(1) and reads `content_bytes` from `manifest.json` instead of running `PRAGMA integrity_check` and `stat` walks across all snapshots when opening `Backups…` (full `integrity_check` + `foreign_key_check` remain enforced on snapshot creation and before restore).
 - **Device-scoped filesystem shortcut locators** (ADR-0012, migration `0024`).
