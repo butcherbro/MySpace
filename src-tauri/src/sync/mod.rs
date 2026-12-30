@@ -31,6 +31,7 @@ pub mod funnel;
 pub mod hlc;
 pub mod image;
 pub mod journal;
+pub mod key_store;
 pub mod lan;
 pub mod pairing;
 pub mod peer_client;

@@ -78,6 +78,7 @@ if-addrs = "0.15"
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
+security-framework = "3.7"
 
 # Cross-platform clipboard for everything that is not macOS (macOS keeps the
 # proven NSPasteboard path in commands/clipboard.rs). `image-data` gives us

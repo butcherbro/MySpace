@@ -1,18 +1,27 @@
-//! Storage for the LAN transport (ADR-0011 S3): this device's TLS identity
-//! (`local_meta`) and the paired peers (`sync_peers`, migration 0026). Both
-//! are local-only. Writes go through the writer funnel as
+//! Storage for the LAN transport (ADR-0011 S3): this device's TLS certificate
+//! (`local_meta`), its OS-protected private key (`sync::key_store`: macOS
+//! Keychain / Windows DPAPI), and the paired peers (`sync_peers`, migration
+//! 0026). All are local-only. Writes go through the writer funnel as
 //! [`Mutation::SyncPeers`](crate::domain::mutation::Mutation::SyncPeers);
 //! reads use any connection.
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
+use crate::app::WorkspacePaths;
 use crate::db::migrations::now_millis;
 use crate::domain::errors::WorkspaceError;
 
 use super::tls;
 
 /// `local_meta` keys of the transport identity.
+///
+/// Starting in 0.3.5 (todo 4.3), `TLS_KEY_KEY` is legacy-only: existing
+/// installations transparently migrate the PEM value into `paths.key_store()`
+/// (macOS Keychain / Windows DPAPI) and scrub `TLS_KEY_KEY` from `local_meta`
+/// so neither `workspace.sqlite3` nor new `backups/` snapshots hold plaintext
+/// private keys.
 pub const TLS_CERT_KEY: &str = "sync_tls_cert_pem";
 pub const TLS_KEY_KEY: &str = "sync_tls_key_pem";
 /// The `device_id` the certificate was minted for: a database copied to
@@ -28,6 +37,12 @@ pub struct TransportIdentity {
     pub cert_pem: String,
     pub key_pem: String,
     pub fingerprint: String,
+}
+
+impl Drop for TransportIdentity {
+    fn drop(&mut self) {
+        self.key_pem.zeroize();
+    }
 }
 
 impl std::fmt::Debug for TransportIdentity {
@@ -118,39 +133,112 @@ fn set_meta(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// The stored identity, if it exists and belongs to the current device id.
+/// Overwrites any legacy plaintext `sync_tls_key_pem` cell in place and deletes
+/// the row so PEM bytes do not linger in `local_meta` or SQLite free-list space.
+fn scrub_legacy_key_meta(conn: &Connection) -> rusqlite::Result<()> {
+    if let Some(existing) = meta(conn, TLS_KEY_KEY)? {
+        let mask = "0".repeat(existing.len());
+        conn.execute(
+            "UPDATE local_meta SET value = ?2 WHERE key = ?1",
+            params![TLS_KEY_KEY, mask],
+        )?;
+        conn.execute("DELETE FROM local_meta WHERE key = ?1", [TLS_KEY_KEY])?;
+    }
+    Ok(())
+}
+
+fn valid_identity(
+    device_id: &str,
+    cert_pem: &str,
+    key_pem: &str,
+) -> Result<Option<TransportIdentity>, WorkspaceError> {
+    let fingerprint = tls::fingerprint_of_pem(cert_pem)?;
+    let candidate = TransportIdentity {
+        device_id: device_id.to_string(),
+        cert_pem: cert_pem.to_string(),
+        key_pem: key_pem.to_string(),
+        fingerprint,
+    };
+    if tls::server_config(&candidate).is_ok() {
+        Ok(Some(candidate))
+    } else {
+        Ok(None)
+    }
+}
+
+/// The stored identity, if it exists in `local_meta` + `paths.key_store()` and
+/// belongs to the current device id. Transparently migrates any legacy
+/// `0.3.1`–`0.3.4` plaintext `sync_tls_key_pem` out of `local_meta` into the OS
+/// key store (`paths.key_store()`) when called inside a write transaction.
 pub fn load_transport_identity(
     conn: &Connection,
+    paths: &WorkspacePaths,
 ) -> Result<Option<TransportIdentity>, WorkspaceError> {
     let device_id = super::device_id(conn)?;
-    let (Some(cert_pem), Some(key_pem), Some(owner)) = (
-        meta(conn, TLS_CERT_KEY)?,
-        meta(conn, TLS_KEY_KEY)?,
-        meta(conn, TLS_DEVICE_KEY)?,
-    ) else {
+    let legacy_key = meta(conn, TLS_KEY_KEY)?;
+    let (Some(cert_pem), Some(owner)) = (meta(conn, TLS_CERT_KEY)?, meta(conn, TLS_DEVICE_KEY)?)
+    else {
+        if legacy_key.is_some() {
+            scrub_legacy_key_meta(conn)?;
+        }
         return Ok(None);
     };
     if owner != device_id {
+        // Database copied from another machine (ADR-0012): never keep or adopt
+        // the origin machine's legacy private key.
+        if legacy_key.is_some() {
+            scrub_legacy_key_meta(conn)?;
+        }
         return Ok(None);
     }
-    let fingerprint = tls::fingerprint_of_pem(&cert_pem)?;
-    Ok(Some(TransportIdentity {
-        device_id,
-        cert_pem,
-        key_pem,
-        fingerprint,
-    }))
+
+    if let Some(stored_key) = paths.key_store().load_key(&paths.data_dir, &device_id)? {
+        if let Some(identity) = valid_identity(&device_id, &cert_pem, &stored_key)? {
+            if legacy_key.is_some() {
+                scrub_legacy_key_meta(conn)?;
+            }
+            return Ok(Some(identity));
+        }
+    }
+
+    // Legacy 0.3.1–0.3.4 upgrade path (or backup restore with an older cert):
+    // migrate the plaintext PEM into the OS store, verify read-back, then scrub
+    // `local_meta` so existing paired devices keep their pinned fingerprint.
+    if let Some(legacy_pem) = legacy_key {
+        if let Some(identity) = valid_identity(&device_id, &cert_pem, &legacy_pem)? {
+            paths
+                .key_store()
+                .store_key(&paths.data_dir, &device_id, &legacy_pem)?;
+            let read_back = paths.key_store().load_key(&paths.data_dir, &device_id)?;
+            if read_back.as_deref().map(String::as_str) != Some(legacy_pem.as_str()) {
+                return Err(WorkspaceError::Database(
+                    "sync key store: read-back verification failed during key migration".into(),
+                ));
+            }
+            scrub_legacy_key_meta(conn)?;
+            return Ok(Some(identity));
+        }
+        scrub_legacy_key_meta(conn)?;
+    }
+
+    Ok(None)
 }
 
-fn ensure_transport_identity(conn: &Connection) -> Result<TransportIdentity, WorkspaceError> {
-    if let Some(identity) = load_transport_identity(conn)? {
+fn ensure_transport_identity(
+    conn: &Connection,
+    paths: &WorkspacePaths,
+) -> Result<TransportIdentity, WorkspaceError> {
+    if let Some(identity) = load_transport_identity(conn, paths)? {
         return Ok(identity);
     }
     let device_id = super::device_id(conn)?;
     let (cert_pem, key_pem) = tls::generate_certificate(&device_id)?;
+    paths
+        .key_store()
+        .store_key(&paths.data_dir, &device_id, &key_pem)?;
     set_meta(conn, TLS_CERT_KEY, &cert_pem)?;
-    set_meta(conn, TLS_KEY_KEY, &key_pem)?;
     set_meta(conn, TLS_DEVICE_KEY, &device_id)?;
+    scrub_legacy_key_meta(conn)?;
     let fingerprint = tls::fingerprint_of_pem(&cert_pem)?;
     Ok(TransportIdentity {
         device_id,
@@ -170,10 +258,14 @@ fn name_known_device(conn: &Connection, device_id: &str, name: &str) -> rusqlite
 }
 
 /// Executes one write in the funnel's transaction.
-pub fn apply(conn: &Connection, write: &PeerWrite) -> Result<PeerOutcome, WorkspaceError> {
+pub fn apply(
+    conn: &Connection,
+    paths: &WorkspacePaths,
+    write: &PeerWrite,
+) -> Result<PeerOutcome, WorkspaceError> {
     match write {
         PeerWrite::EnsureTransportIdentity => {
-            ensure_transport_identity(conn).map(PeerOutcome::Identity)
+            ensure_transport_identity(conn, paths).map(PeerOutcome::Identity)
         }
         PeerWrite::Upsert {
             device_id,
@@ -313,4 +405,146 @@ pub fn boards_showing_hashes(
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(hashes.iter()), |r| r.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::db::{bootstrap, open_in_memory};
+    use crate::sync::key_store::{DeviceKeyStore, MemoryKeyStore};
+
+    #[derive(Debug)]
+    struct FailingKeyStore;
+
+    impl DeviceKeyStore for FailingKeyStore {
+        fn load_key(
+            &self,
+            _data_dir: &Path,
+            _device_id: &str,
+        ) -> Result<Option<Zeroizing<String>>, WorkspaceError> {
+            Err(WorkspaceError::Database("keychain is locked".into()))
+        }
+
+        fn store_key(
+            &self,
+            _data_dir: &Path,
+            _device_id: &str,
+            _key_pem: &str,
+        ) -> Result<(), WorkspaceError> {
+            Err(WorkspaceError::Database("keychain is locked".into()))
+        }
+    }
+
+    fn setup_db() -> Connection {
+        let mut conn = open_in_memory().unwrap();
+        bootstrap::bootstrap(&mut conn).unwrap();
+        crate::repositories::devices::ensure_device_identity(&conn, None).unwrap();
+        conn
+    }
+
+    #[test]
+    fn fresh_identity_keeps_private_key_out_of_sqlite_local_meta() {
+        let conn = setup_db();
+        let store = Arc::new(MemoryKeyStore::new());
+        let paths = WorkspacePaths::with_key_store("/tmp/myspace-fresh", store.clone());
+
+        let first = ensure_transport_identity(&conn, &paths).unwrap();
+        assert_eq!(meta(&conn, TLS_KEY_KEY).unwrap(), None);
+        assert_eq!(
+            meta(&conn, TLS_CERT_KEY).unwrap().as_deref(),
+            Some(first.cert_pem.as_str())
+        );
+        assert_eq!(
+            store
+                .load_key(&paths.data_dir, &first.device_id)
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            first.key_pem
+        );
+
+        // A subsequent start (or backup restore whose DB lacks TLS_KEY_KEY)
+        // reloads the exact same identity from the OS key store.
+        let second = ensure_transport_identity(&conn, &paths).unwrap();
+        assert_eq!(first.fingerprint, second.fingerprint);
+        assert_eq!(first.device_id, second.device_id);
+    }
+
+    #[test]
+    fn migrates_legacy_local_meta_private_key_into_key_store_and_scrubs_sqlite() {
+        let conn = setup_db();
+        let device_id = crate::sync::device_id(&conn).unwrap();
+        let (cert_pem, key_pem) = tls::generate_certificate(&device_id).unwrap();
+        let expected_fingerprint = tls::fingerprint_of_pem(&cert_pem).unwrap();
+
+        // Seed a pre-0.3.5 database where the private key sat in `local_meta`.
+        set_meta(&conn, TLS_CERT_KEY, &cert_pem).unwrap();
+        set_meta(&conn, TLS_KEY_KEY, &key_pem).unwrap();
+        set_meta(&conn, TLS_DEVICE_KEY, &device_id).unwrap();
+
+        let store = Arc::new(MemoryKeyStore::new());
+        let paths = WorkspacePaths::with_key_store("/tmp/myspace-migrate", store.clone());
+
+        let migrated = ensure_transport_identity(&conn, &paths).unwrap();
+        assert_eq!(migrated.fingerprint, expected_fingerprint);
+        assert_eq!(migrated.cert_pem, cert_pem);
+        assert_eq!(migrated.key_pem, key_pem);
+        assert_eq!(
+            meta(&conn, TLS_KEY_KEY).unwrap(),
+            None,
+            "legacy plaintext key must be removed from SQLite local_meta"
+        );
+        assert_eq!(
+            store
+                .load_key(&paths.data_dir, &device_id)
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            key_pem
+        );
+    }
+
+    #[test]
+    fn locked_key_store_surfaces_error_without_wiping_legacy_key_or_cert() {
+        let conn = setup_db();
+        let device_id = crate::sync::device_id(&conn).unwrap();
+        let (cert_pem, key_pem) = tls::generate_certificate(&device_id).unwrap();
+        set_meta(&conn, TLS_CERT_KEY, &cert_pem).unwrap();
+        set_meta(&conn, TLS_KEY_KEY, &key_pem).unwrap();
+        set_meta(&conn, TLS_DEVICE_KEY, &device_id).unwrap();
+
+        let locked_paths =
+            WorkspacePaths::with_key_store("/tmp/myspace-locked", Arc::new(FailingKeyStore));
+        assert!(ensure_transport_identity(&conn, &locked_paths).is_err());
+
+        // Neither the certificate nor the unmigrated legacy key was lost.
+        assert_eq!(
+            meta(&conn, TLS_CERT_KEY).unwrap().as_deref(),
+            Some(cert_pem.as_str())
+        );
+        assert_eq!(
+            meta(&conn, TLS_KEY_KEY).unwrap().as_deref(),
+            Some(key_pem.as_str())
+        );
+    }
+
+    #[test]
+    fn missing_key_in_os_store_mints_a_fresh_matching_identity() {
+        let conn = setup_db();
+        let store = Arc::new(MemoryKeyStore::new());
+        let paths = WorkspacePaths::with_key_store("/tmp/myspace-wiped", store.clone());
+
+        let original = ensure_transport_identity(&conn, &paths).unwrap();
+        // Simulate the user deleting the entry in macOS Keychain Access.
+        store.remove(&paths.data_dir, &original.device_id);
+
+        let rotated = ensure_transport_identity(&conn, &paths).unwrap();
+        assert_ne!(rotated.fingerprint, original.fingerprint);
+        assert!(tls::server_config(&rotated).is_ok());
+    }
 }

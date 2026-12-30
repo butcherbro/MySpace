@@ -134,7 +134,7 @@ pub fn run() {
                 Err(error) => tracing::error!(%error, "backup: pending restore failed"),
             }
 
-            let paths = app::WorkspacePaths::new(data_dir);
+            let paths = app::WorkspacePaths::with_system_key_store(data_dir);
             let db_path = paths.db_path();
             let assets_dir = paths.assets_dir();
             let backup_dir = paths.backups_dir();

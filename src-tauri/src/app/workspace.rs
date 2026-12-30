@@ -57,17 +57,48 @@ pub const READ_POOL_SIZE: usize = 2;
 /// pathological external writer, not the primary wait.
 pub const BUSY_RETRIES: u32 = 3;
 
-/// Filesystem layout of one workspace. Everything lives under `data_dir`.
+/// Filesystem layout of one workspace (plus the OS-protected store for its
+/// local LAN sync mTLS private key). Everything on disk lives under `data_dir`.
 #[derive(Debug, Clone)]
 pub struct WorkspacePaths {
     pub data_dir: PathBuf,
+    key_store: Arc<dyn crate::sync::key_store::DeviceKeyStore>,
 }
 
 impl WorkspacePaths {
+    /// Creates workspace paths with an isolated in-memory device key store
+    /// (used by tests and short-lived CLI commands so they never pollute the
+    /// user's OS Keychain).
     pub fn new(data_dir: impl Into<PathBuf>) -> Self {
         Self {
             data_dir: data_dir.into(),
+            key_store: Arc::new(crate::sync::key_store::MemoryKeyStore::new()),
         }
+    }
+
+    /// Creates workspace paths backed by the operating system's credential
+    /// protection store (macOS Keychain / Windows DPAPI).
+    pub fn with_system_key_store(data_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            key_store: Arc::new(crate::sync::key_store::SystemKeyStore),
+        }
+    }
+
+    /// Creates workspace paths with an explicit device key store (for testing
+    /// migration, backup-restore, and locked-keychain failure modes).
+    pub fn with_key_store(
+        data_dir: impl Into<PathBuf>,
+        key_store: Arc<dyn crate::sync::key_store::DeviceKeyStore>,
+    ) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            key_store,
+        }
+    }
+
+    pub fn key_store(&self) -> &dyn crate::sync::key_store::DeviceKeyStore {
+        self.key_store.as_ref()
     }
 
     pub fn db_path(&self) -> PathBuf {
