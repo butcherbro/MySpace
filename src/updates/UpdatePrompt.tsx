@@ -3,6 +3,8 @@ import "./update-prompt.css";
 
 interface UpdatePromptProps {
   controller: UpdateController;
+  /** Current running build version (`APP_VERSION`), shown on manual "up to date" checks. */
+  currentVersion?: string;
 }
 
 function formatMegabytes(bytes: number): string {
@@ -13,7 +15,7 @@ function formatMegabytes(bytes: number): string {
  * Small, non-blocking update banner at the bottom-right. Never modal: the app
  * stays fully usable while it is up, and "Later" hides it for the session.
  */
-export function UpdatePrompt({ controller }: UpdatePromptProps) {
+export function UpdatePrompt({ controller, currentVersion }: UpdatePromptProps) {
   const { state, visible, install, dismiss } = controller;
   if (!visible) return null;
 
@@ -33,7 +35,9 @@ export function UpdatePrompt({ controller }: UpdatePromptProps) {
     case "upToDate":
       content = (
         <>
-          <p className="update-prompt__text">You’re up to date</p>
+          <p className="update-prompt__text">
+            {currentVersion ? `You’re up to date (MySpace ${currentVersion})` : "You’re up to date"}
+          </p>
           <div className="update-prompt__actions">
             <button type="button" className="update-prompt__button" onClick={dismiss}>
               OK
