@@ -10,6 +10,7 @@ pub mod device;
 pub mod error_reports;
 pub mod filesystem_aliases;
 pub mod groups;
+pub mod inbox;
 pub mod link_metadata;
 pub mod mcp;
 pub mod quick_boards;

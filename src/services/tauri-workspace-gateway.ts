@@ -9,10 +9,15 @@ import type {
   RemoveConnectorInput,
   UpdateConnectorInput,
   DiscoveredDevice,
+  InboxPullReport,
+  InboxState,
   PairingCode,
   PairWithInput,
+  RelayStatusDto,
+  SaveInboxSettingsInput,
   SyncPeerState,
   SyncState,
+  TestInboxConnectionInput,
   AddQuickBoardInput,
   AssetDto,
   BackupSummary,
@@ -84,6 +89,10 @@ export class TauriWorkspaceGateway implements WorkspaceGateway {
 
   getHomeBoard(): Promise<BoardSummary> {
     return invoke<BoardSummary>("get_home_board", {});
+  }
+
+  listBoards(): Promise<BoardSummary[]> {
+    return invoke<BoardSummary[]>("list_boards", {});
   }
 
   loadBoardSnapshot(boardId: string): Promise<BoardSnapshot> {
@@ -399,5 +408,25 @@ export class TauriWorkspaceGateway implements WorkspaceGateway {
 
   onSyncApplied(handler: (boardIds: string[]) => void): Promise<() => void> {
     return listen<string[]>("sync-applied", (event) => handler(event.payload));
+  }
+
+  getInboxState(): Promise<InboxState> {
+    return invoke<InboxState>("get_inbox_state", {});
+  }
+
+  saveInboxSettings(input: SaveInboxSettingsInput): Promise<InboxState> {
+    return invoke<InboxState>("save_inbox_settings", { input });
+  }
+
+  testInboxConnection(input: TestInboxConnectionInput): Promise<RelayStatusDto> {
+    return invoke<RelayStatusDto>("test_inbox_connection", { input });
+  }
+
+  pullInboxNow(): Promise<InboxPullReport> {
+    return invoke<InboxPullReport>("pull_inbox_now", {});
+  }
+
+  onInboxState(handler: (state: InboxState) => void): Promise<() => void> {
+    return listen<InboxState>("inbox-state", (event) => handler(event.payload));
   }
 }

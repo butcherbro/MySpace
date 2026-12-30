@@ -29,4 +29,20 @@ test("Connect Agent dialog opens from top bar and Trash drawer with ready-to-cop
   await page.getByRole("button", { name: "Open Trash" }).click();
   await page.getByTestId("trash-drawer-agents").click();
   await expect(page.getByTestId("connect-agent-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Remote Inbox (ADR-0014) opens directly in inbox mode from TrashDrawer and saves settings.
+  await page.getByRole("button", { name: "Open Trash" }).click();
+  await page.getByTestId("trash-drawer-inbox").click();
+  const inboxPanel = page.getByTestId("remote-inbox-panel");
+  await expect(inboxPanel).toBeVisible();
+
+  await inboxPanel.getByTestId("inbox-relay-url").fill("https://inbox.example.com");
+  await inboxPanel.getByTestId("inbox-pull-token").fill("pull-token-0123456789abcdef");
+  await inboxPanel.getByTestId("inbox-enabled-toggle").check();
+  await inboxPanel.getByTestId("inbox-test-btn").click();
+  await expect(inboxPanel.getByTestId("inbox-notice")).toContainText("Connected");
+
+  await inboxPanel.getByTestId("inbox-save-btn").click();
+  await expect(inboxPanel.getByTestId("inbox-token-saved")).toBeVisible();
 });

@@ -438,6 +438,10 @@ mod tests {
         ) -> Result<(), WorkspaceError> {
             Err(WorkspaceError::Database("keychain is locked".into()))
         }
+
+        fn delete_key(&self, _data_dir: &Path, _device_id: &str) -> Result<(), WorkspaceError> {
+            Err(WorkspaceError::Database("keychain is locked".into()))
+        }
     }
 
     fn setup_db() -> Connection {

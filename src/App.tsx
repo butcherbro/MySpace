@@ -195,7 +195,7 @@ function App() {
   });
   const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
   const [devicesDialogOpen, setDevicesDialogOpen] = useState(false);
-  const [connectAgentOpen, setConnectAgentOpen] = useState(false);
+  const [connectAgentMode, setConnectAgentMode] = useState<"local" | "inbox" | null>(null);
 
 
   const {
@@ -713,7 +713,7 @@ function App() {
               data-testid="connect-agent-pill"
               aria-label="Connect Agent"
               title="Connect Agent (MCP)"
-              onClick={() => setConnectAgentOpen(true)}
+              onClick={() => setConnectAgentMode("local")}
             >
               <Icon name="agent" className="sync-status-pill__icon" />
               <span className="sync-status-pill__label">Agents</span>
@@ -1007,7 +1007,8 @@ function App() {
             onEmptyTrash={trash.requestEmpty}
             onRestoreFromBackup={() => setRestoreDialogOpen(true)}
             onOpenDevices={() => setDevicesDialogOpen(true)}
-            onConnectAgent={() => setConnectAgentOpen(true)}
+            onConnectAgent={() => setConnectAgentMode("local")}
+            onOpenRemoteInbox={() => setConnectAgentMode("inbox")}
             onCheckForUpdates={updates.supported ? () => void updates.checkNow() : undefined}
             appVersion={APP_VERSION}
           />
@@ -1021,11 +1022,15 @@ function App() {
             </div>
           </>
         )}
-        {connectAgentOpen && (
+        {connectAgentMode && (
           <>
-            <div className="devices-dialog-backdrop" onClick={() => setConnectAgentOpen(false)} />
+            <div className="devices-dialog-backdrop" onClick={() => setConnectAgentMode(null)} />
             <div className="devices-dialog-overlay">
-              <ConnectAgentDialog gateway={gateway} onClose={() => setConnectAgentOpen(false)} />
+              <ConnectAgentDialog
+                gateway={gateway}
+                initialMode={connectAgentMode}
+                onClose={() => setConnectAgentMode(null)}
+              />
             </div>
           </>
         )}

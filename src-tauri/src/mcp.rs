@@ -514,6 +514,7 @@ fn add_items(ws: &Workspace, args: &Value) -> Result<Value, String> {
         &CreateItemBatchInput {
             idempotency_key: idempotency_key.to_string(),
             board_id,
+            unsorted: false,
             items,
         },
     )

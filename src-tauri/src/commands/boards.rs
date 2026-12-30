@@ -50,6 +50,21 @@ pub async fn get_home_board(ws: State<'_, Workspace>) -> Result<BoardSummary, Wo
     .await
 }
 
+/// Lists all active boards (Home + descendants), ordered for UI pickers.
+#[tauri::command]
+pub async fn list_boards(ws: State<'_, Workspace>) -> Result<Vec<BoardSummary>, WorkspaceError> {
+    let ws = ws.inner().clone();
+    instrument_async("list_boards", async move {
+        let assets_dir = ws.paths().assets_dir();
+        let mut boards = ws.read(workspace_repository::list_boards).await?;
+        for board in &mut boards {
+            crate::domain::asset_service::mark_board_summary_blobs(&assets_dir, board);
+        }
+        Ok(boards)
+    })
+    .await
+}
+
 /// Persists a board's viewport.
 #[tauri::command]
 pub async fn save_viewport(
