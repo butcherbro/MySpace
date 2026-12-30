@@ -581,6 +581,16 @@ fn list_backups_reports_newest_first_and_flags_invalid_snapshots() {
     assert_eq!(listed[0].asset_count, 1);
     assert!(listed[0].schema_version >= 20);
     assert!(listed[0].total_bytes > 0);
+    let expected_second_bytes = std::fs::metadata(second.dir.join("workspace.sqlite3"))
+        .unwrap()
+        .len()
+        + std::fs::metadata(second.dir.join("manifest.json"))
+            .unwrap()
+            .len()
+        + std::fs::metadata(second.dir.join("assets").join("a.png"))
+            .unwrap()
+            .len();
+    assert_eq!(listed[0].total_bytes, expected_second_bytes);
     assert!(listed[0].created_at_secs > 0);
 
     let json = serde_json::to_value(&listed[0]).unwrap();

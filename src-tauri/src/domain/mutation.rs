@@ -856,7 +856,9 @@ impl Mutation {
                 repo::load_card(conn, card_id).map(Out::Card)
             }
             Self::RenameDevice { name } => devices::rename_device(conn, name).map(Out::Device),
-            Self::SyncPeers(write) => crate::sync::peers::apply(conn, write).map(Out::SyncPeers),
+            Self::SyncPeers(write) => {
+                crate::sync::peers::apply(conn, paths, write).map(Out::SyncPeers)
+            }
             Self::RefreshFilesystemAliasLocator {
                 card_id,
                 locator_blob,

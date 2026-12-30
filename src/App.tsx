@@ -1012,7 +1012,7 @@ function App() {
             appVersion={APP_VERSION}
           />
         )}
-        <UpdatePrompt controller={updates} />
+        <UpdatePrompt controller={updates} currentVersion={APP_VERSION} />
         {devicesDialogOpen && (
           <>
             <div className="devices-dialog-backdrop" onClick={() => setDevicesDialogOpen(false)} />

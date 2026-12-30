@@ -2642,7 +2642,7 @@ dependencies = [
 
 [[package]]
 name = "myspace"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "arboard",
  "aws-lc-sys",
@@ -2664,6 +2664,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "rustls",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.11.1",

@@ -29,7 +29,9 @@ function fakeUpdate(
   };
 }
 
-function Harness(props: UseUpdateCheckOptions & { withCheckButton?: boolean }) {
+function Harness(
+  props: UseUpdateCheckOptions & { withCheckButton?: boolean; currentVersion?: string },
+) {
   const updates = useUpdateCheck({ enabled: true, ...props });
   return (
     <>
@@ -38,7 +40,7 @@ function Harness(props: UseUpdateCheckOptions & { withCheckButton?: boolean }) {
           Check for updates…
         </button>
       )}
-      <UpdatePrompt controller={updates} />
+      <UpdatePrompt controller={updates} currentVersion={props.currentVersion} />
     </>
   );
 }
@@ -119,6 +121,15 @@ describe("update check", () => {
       await vi.advanceTimersByTimeAsync(UP_TO_DATE_VISIBLE_MS);
     });
     expect(screen.queryByTestId("update-prompt")).toBeNull();
+  });
+
+  it("manual check includes the current app version when provided", async () => {
+    checkMock.mockResolvedValue(null);
+    render(<Harness withCheckButton startupDelayMs={60_000} currentVersion="0.3.5" />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Check for updates…" }));
+    });
+    expect(screen.getByText("You’re up to date (MySpace 0.3.5)")).toBeInTheDocument();
   });
 
   it("manual check shows an error inline", async () => {

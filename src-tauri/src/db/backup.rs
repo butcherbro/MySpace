@@ -536,19 +536,21 @@ fn create_snapshot(
         validate_snapshot(&snap)?;
         let assets = link_referenced_assets(&snap, assets_dir, &staging)?;
         let linked_count = assets.placed.iter().filter(|a| a.linked).count();
+        let content_bytes = dir_apparent_bytes(&staging);
 
         let manifest = serde_json::json!({
             "timestamp_secs": now_secs(),
             "schema_version": schema_version(&conn),
             "asset_count": assets.placed.len(),
             "linked_asset_count": linked_count,
+            "content_bytes": content_bytes,
             "assets": assets.placed,
             "missing_assets": assets.missing,
             "missing_asset_count": assets.missing.len(),
             "validation": "ok",
         });
         let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-        fs::write(staging.join("manifest.json"), manifest_bytes).map_err(|e| e.to_string())?;
+        fs::write(staging.join("manifest.json"), &manifest_bytes).map_err(|e| e.to_string())?;
         Ok(assets)
     })();
 
@@ -702,15 +704,18 @@ pub struct BackupSummary {
     /// assets are shared with other snapshots and the live workspace, so the
     /// sum over several snapshots overstates real disk usage.
     pub total_bytes: u64,
-    /// True when the manifest says `"ok"` and the snapshot DB passes
-    /// `integrity_check` and `foreign_key_check` right now.
+    /// True when the manifest says `"ok"` and the snapshot DB has a readable
+    /// SQLite schema header (`probe_snapshot_file`). Full `integrity_check` and
+    /// `foreign_key_check` run when creating a snapshot and before restoring.
     pub valid: bool,
 }
 
 /// Lists snapshots under `backup_root`, newest first. Staging and pre-restore
-/// directories (hidden names) are not listed. Every snapshot DB is opened
-/// read-only and validated, so this does blocking I/O proportional to the
-/// number and size of snapshots.
+/// directories (hidden names) are not listed. Uses a fast O(1) SQLite schema
+/// probe (`probe_snapshot_file`) and cached `content_bytes` from `manifest.json`
+/// (falling back to [`dir_apparent_bytes`] for older manifests) so opening the
+/// "Backups…" dialog stays instant even on large databases with thousands of
+/// hard-linked assets.
 pub fn list_backups(backup_root: &Path) -> Vec<BackupSummary> {
     let mut out = Vec::new();
     for dir in existing_backups(backup_root).into_iter().rev() {
@@ -720,9 +725,11 @@ pub fn list_backups(backup_root: &Path) -> Vec<BackupSummary> {
         if !is_bare_snapshot_name(&dir_name) {
             continue;
         }
-        let manifest: Option<serde_json::Value> = fs::read(dir.join("manifest.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let manifest_raw = fs::read(dir.join("manifest.json")).ok();
+        let manifest_len = manifest_raw.as_ref().map(|b| b.len() as u64).unwrap_or(0);
+        let manifest: Option<serde_json::Value> = manifest_raw
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok());
         let manifest_ok = manifest
             .as_ref()
             .and_then(|m| m.get("validation"))
@@ -740,12 +747,18 @@ pub fn list_backups(backup_root: &Path) -> Vec<BackupSummary> {
             .and_then(|v| v.as_u64())
             .or_else(|| dir_created_secs(&dir_name))
             .unwrap_or(0);
-        let valid = manifest_ok && validate_snapshot_file(&dir.join("workspace.sqlite3")).is_ok();
+        let total_bytes = manifest
+            .as_ref()
+            .and_then(|m| m.get("content_bytes"))
+            .and_then(|v| v.as_u64())
+            .map(|bytes| bytes.saturating_add(manifest_len))
+            .unwrap_or_else(|| dir_apparent_bytes(&dir));
+        let valid = manifest_ok && probe_snapshot_file(&dir.join("workspace.sqlite3")).is_ok();
         out.push(BackupSummary {
             created_at_secs,
             schema_version: field_i64("schema_version").unwrap_or(0),
             asset_count: field_i64("asset_count").unwrap_or(0),
-            total_bytes: dir_apparent_bytes(&dir),
+            total_bytes,
             valid,
             dir_name,
         });
@@ -753,7 +766,30 @@ pub fn list_backups(backup_root: &Path) -> Vec<BackupSummary> {
     out
 }
 
-/// Opens a snapshot DB read-only (never creating it) and validates it.
+/// Lightweight O(1) header/schema probe for `list_backups`: verifies the file
+/// exists, is non-empty, and opens as a readable SQLite database (`sqlite_schema`)
+/// without reading every B-tree page via `PRAGMA integrity_check`.
+fn probe_snapshot_file(db: &Path) -> Result<(), String> {
+    let meta = fs::metadata(db).map_err(|e| format!("backup db not found: {e}"))?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err(format!(
+            "backup db is empty or not a file: {}",
+            db.display()
+        ));
+    }
+    let conn = Connection::open_with_flags(
+        db,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| e.to_string())?;
+    let _: i64 = conn
+        .query_row("SELECT COUNT(*) FROM sqlite_schema", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Opens a snapshot DB read-only (never creating it) and runs full
+/// `integrity_check` + `foreign_key_check` validation before a restore.
 fn validate_snapshot_file(db: &Path) -> Result<(), String> {
     if !db.is_file() {
         return Err(format!("backup db not found: {}", db.display()));
