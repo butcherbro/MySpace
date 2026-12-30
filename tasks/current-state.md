@@ -7,18 +7,19 @@
 > Nothing here is a claim without a run behind it. When status changes, the
 > evidence in the report is refreshed in the same commit.
 
-## 2026-12-30 update (`v0.3.4`, read this first)
+## 2026-12-30 update (`v0.3.5`, read this first)
 
-`v0.3.3` is merged into `main` (`7af18d0`, PR `#68`) and tagged `v0.3.3`. Current release **`0.3.4`** (schema **v31**) lives on branch `feat/agent-ui-and-reliability` in `/Users/bro/Projects/MySpace`, delivering UI agent connection configs (`current_exe()`), LAN blob-sync placeholders (`Waiting for file…`), interrupted-drag & concurrent-edit race fixes, and `tauri-action@v1` + worktree cleanup. Ready to push, merge via PR into `main`, and tag `v0.3.4`.
+`v0.3.4` is merged into `main` (`f756eb1`, PR `#70`) and tagged `v0.3.4`. Current release **`0.3.5`** (schema **v31**) lives on branch `feat/keychain-and-ux-polish` in `/Users/bro/Projects/MySpace`, moving the LAN sync mTLS private key out of SQLite `local_meta` into OS-protected storage (macOS Keychain / Windows DPAPI) with transparent migration, replacing full `PRAGMA integrity_check` + recursive `stat` walks in `list_backups` with an O(1) schema probe + manifest byte count, and displaying the active version in manual update checks. Ready to push, merge via PR into `main`, and tag `v0.3.5`.
 
-Verified gates (`0.3.4`, 2026-12-30):
-- `npm run check` (`typecheck` + `lint` + `vitest`) — **123 files, 1244 tests passed** (0 lint errors/warnings)
+Verified gates (`0.3.5`, 2026-12-30):
+- `npm run check` (`typecheck` + `lint` + `vitest`) — **123 files, 1245 tests passed** (0 lint errors/warnings)
 - `npm run test:e2e` (Playwright, cached Chromium) — **124 passed, 0 failed**
-- `cargo test --offline` — **534 passed, 0 failed, 10 ignored** (scale benchmarks / manual LAN); `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean
-- `tauri build` — `myspace.app` `0.3.4` rebuilt, ad-hoc signed, verified with `codesign --verify --deep --strict`, and installed to `/Applications/myspace.app`
+- `cargo test --offline` — **540 passed, 0 failed, 11 ignored** (scale benchmarks / manual LAN & Keychain); `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean
+- `tauri build` — `myspace.app` `0.3.5` rebuilt, ad-hoc signed, verified with `codesign --verify --deep --strict`, and installed to `/Applications/myspace.app`
 
-Post-P1 capabilities shipped through `0.3.4`:
-- **LAN device sync S1–S3** (ADR-0011): change journal, HLC per-register LWW replay, dominance compaction, forward-compatibility deferral (`pending_changes.reason`), mTLS + mDNS discovery, SPAKE2 8-digit pairing (`0.3.1`), and **`Waiting for file…` blob-sync placeholders** (`AssetDto.blobAvailable`, automatic transition on `sync-applied`, `0.3.4`).
+Post-P1 capabilities shipped through `0.3.5`:
+- **LAN device sync S1–S3** (ADR-0011): change journal, HLC per-register LWW replay, dominance compaction, forward-compatibility deferral (`pending_changes.reason`), mTLS + mDNS discovery, SPAKE2 8-digit pairing (`0.3.1`), **`Waiting for file…` blob-sync placeholders** (`AssetDto.blobAvailable`, `0.3.4`), and **OS-protected mTLS private keys** (`sync::key_store`: macOS Keychain with `kSecAttrSynchronizable = false` and Windows DPAPI, with automatic migration & in-page scrubbing of legacy `local_meta.sync_tls_key_pem`, `0.3.5`).
+- **Instant backup listing (`0.3.5`)**: `list_backups` probes `sqlite_schema` in O(1) and reads `content_bytes` from `manifest.json` instead of running `PRAGMA integrity_check` and `stat` walks across all snapshots when opening `Backups…` (full `integrity_check` + `foreign_key_check` remain enforced on snapshot creation and before restore).
 - **Device-scoped filesystem shortcut locators** (ADR-0012, migration `0024`).
 - **Built-in MCP server, free-space agent layout & Connect Agent UI** (`myspace --mcp`: `list_boards`, `read_board`, `read_card`, `create_board`, `add_items`, `arrange_cards`, `trash_batch`; ADR-0005 amendment, `docs/agents.md`, `placement.rs` with Canvas Group block support, and top-bar `Agents` / menu `Connect agent…` dialog generating ready-to-copy configs from `std::env::current_exe()`, `0.3.4`).
 - **Concurrent-edit & gesture reliability (`0.3.4`)**: interrupted group-drag recovery (`pointercancel`, `blur`, `visibilitychange`, Escape), rescue of notes deleted or moved on another device while typing, and non-text `stale_revision` retry + `Conflict copy` note preservation for image captions and link descriptions.

@@ -57,9 +57,9 @@ architecture pass before sizing; `blocked` = depends on another item.
 
 ### 2. Clipboard copy of selection
 
-- `next` — Minimal slice: select several images/notes, `Cmd+C` / right-click → copy
-  the selected **images** into the system clipboard (macOS image data), paste into
-  any app/agent/folder. Uses the existing selection contract.
+- `delivered` — Minimal slice: select several images/notes, `Cmd+C` / right-click → copy
+  the selected **images** into the system clipboard (`copy_image_cards` / `use-copy-actions.ts`),
+  paste into any app/agent/folder. Uses the existing selection contract.
 - `discuss` — Rich form: copy "note text + N images" as one clipboard payload
   (text + attachments). macOS clipboard multipart has limits; likely to be resolved
   via item 1 (give the agent the board instead). Defer until item 1 is decided.
@@ -521,7 +521,9 @@ P2 / platform:
       и упасть с `stale_revision`. Общее свойство: ответы двух записей могут прийти
       в обратном порядке и откатить локальную ревизию. Начать с того, чтобы
       `cardReplaced`/receipt-обновления в reducer не откатывали ревизию назад.
-- [ ] Показывать версию приложения в интерфейсе (About / будущий экран настроек):
+- [x] (закрыто: `MySpace {appVersion}` отображается в подвале `TrashDrawer`, а с `0.3.5` / `f712ce4`
+      ещё и в баннере ручной проверки обновлений `You’re up to date (MySpace 0.3.5)`)
+      Показывать версию приложения в интерфейсе (About / будущий экран настроек):
       сейчас её видно только в Finder → Cmd+I (запрос пользователя 2026-09-26).
 - [x] (закрыто 2026-09-30: портал не пропадал, но оставался на старом месте
       со старой ревизией; теперь `portalMoved` из receipt)
@@ -864,7 +866,11 @@ M3 Max, release-сборка, код `main` (f443eb4). В норме: снапш
       (27 запусков). В `ci.yml` уже убраны дубли (push в main, PR Dependabot,
       правки одних доков); осталось записать бюджет и как его смотреть
       (Settings -> Billing -> Usage).
-- [ ] `list_backups` запускает `integrity_check` на каждом снапшоте: около
+- [x] (закрыто 2026-12-30 в `5c77f3e`, `0.3.5`: `list_backups` заменён на O(1) проверку
+      SQLite-схемы `probe_snapshot_file` + чтение `content_bytes` из `manifest.json` без обхода
+      дерева файлов; полный `integrity_check` + `foreign_key_check` остаются при создании и
+      перед восстановлением снапшота)
+      `list_backups` запускает `integrity_check` на каждом снапшоте: около
       10 × 0,4 с на базе 214 MiB при открытии диалога «Backups…».
 - [ ] Prune бэкапов: 0,9 с на снапшот при 20 000 файлов × 10 снапшотов.
 
@@ -933,6 +939,6 @@ M3 Max, release-сборка, код `main` (f443eb4). В норме: снапш
 ### 4. Надёжность, безопасность и уборка
 - [x] **4.1 Состояние «Ожидание файла…»** (закрыто 2026-12-30 в `ded4e88` / `017d8de`, `0.3.4`) — `AssetDto.blobAvailable` и плашка `Waiting for file…` для картинок, файлов, превью ссылок и обложек досок до докачки блоба по LAN с автопереходом на `sync-applied`.
 - [x] **4.2 Полировка редких гонок** (закрыто 2026-12-30 в `7a4484e`, `0.3.4`) — очистка `groupDragRef` на `pointercancel`/`blur`/`visibilitychange`/Escape; фильтр `editingRef` на чистых черновиках; спасение текста заметки, удалённой или перенесённой на другом устройстве во время набора; `stale_revision`-ретрай и `Conflict copy` для подписей картинок и описаний ссылок.
-- [ ] **4.3 Приватный ключ устройства в OS Keychain / DPAPI** вместо хранения в SQLite `local_meta`.
+- [x] **4.3 Приватный ключ устройства в OS Keychain / DPAPI** (закрыто 2026-12-30 в `7d19b25`, `0.3.5`) — `sync::key_store` (`SystemKeyStore`: macOS Keychain без iCloud-синка + Windows DPAPI с энтропией `device_id`), прозрачная миграция и зачистка `sync_tls_key_pem` из SQLite `local_meta`.
 - [x] **4.4 Обновление `tauri-action 0 → 1` (PR #4)** и удаление старых уже влитых worktree (`MySpace-connectors`, `MySpace-sync-compat`) — закрыто 2026-12-30 в `c2c656c`.
 
