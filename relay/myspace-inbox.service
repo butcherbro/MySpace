@@ -1,0 +1,24 @@
+[Unit]
+Description=MySpace Remote Inbox Relay (HTTP queue + Telegram bridge)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=myspace-inbox
+EnvironmentFile=/etc/myspace-inbox.env
+Environment=MYSPACE_INBOX_DATA_DIR=/var/lib/myspace-inbox
+ExecStart=/usr/bin/python3 /usr/local/bin/myspace-inbox-relay.py
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/myspace-inbox
+
+[Install]
+WantedBy=multi-user.target
