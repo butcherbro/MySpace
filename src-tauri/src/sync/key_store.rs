@@ -498,9 +498,18 @@ mod tests {
         store.store_key(dir_b, "dev-1", "KEY-B1").unwrap();
         store.store_key(dir_a, "dev-2", "KEY-A2").unwrap();
 
-        assert_eq!(store.load_key(dir_a, "dev-1").unwrap().unwrap().as_str(), "KEY-A1");
-        assert_eq!(store.load_key(dir_b, "dev-1").unwrap().unwrap().as_str(), "KEY-B1");
-        assert_eq!(store.load_key(dir_a, "dev-2").unwrap().unwrap().as_str(), "KEY-A2");
+        assert_eq!(
+            store.load_key(dir_a, "dev-1").unwrap().unwrap().as_str(),
+            "KEY-A1"
+        );
+        assert_eq!(
+            store.load_key(dir_b, "dev-1").unwrap().unwrap().as_str(),
+            "KEY-B1"
+        );
+        assert_eq!(
+            store.load_key(dir_a, "dev-2").unwrap().unwrap().as_str(),
+            "KEY-A2"
+        );
 
         store.remove(dir_a, "dev-1");
         assert!(store.load_key(dir_a, "dev-1").unwrap().is_none());
@@ -511,7 +520,10 @@ mod tests {
         let store = MemoryKeyStore::new();
         let dir = Path::new("/tmp/ws");
         for bad in ["", "../escape", "a/b", "a\\b", "space here", "null\0byte"] {
-            assert!(store.store_key(dir, bad, "PEM").is_err(), "accepted {bad:?}");
+            assert!(
+                store.store_key(dir, bad, "PEM").is_err(),
+                "accepted {bad:?}"
+            );
         }
     }
 
@@ -524,7 +536,11 @@ mod tests {
         let device_id = format!("test-{}", uuid::Uuid::now_v7());
         assert!(store.load_key(dir, &device_id).unwrap().is_none());
         store
-            .store_key(dir, &device_id, "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----\n")
+            .store_key(
+                dir,
+                &device_id,
+                "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----\n",
+            )
             .unwrap();
         let loaded = store.load_key(dir, &device_id).unwrap().unwrap();
         assert!(loaded.contains("BEGIN PRIVATE KEY"));
