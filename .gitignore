@@ -6,6 +6,8 @@ dist/
 dist-ssr/
 target/
 src-tauri/target/
+__pycache__/
+*.pyc
 
 # Tauri / generated artifacts
 src-tauri/gen/
