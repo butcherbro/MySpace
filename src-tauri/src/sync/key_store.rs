@@ -40,14 +40,17 @@ pub trait DeviceKeyStore: Send + Sync + fmt::Debug {
         device_id: &str,
     ) -> Result<Option<Zeroizing<String>>, WorkspaceError>;
 
-    /// Creates or replaces the PEM-encoded PKCS#8 private key for
-    /// `(data_dir, device_id)`.
+    /// Creates or replaces the PEM-encoded secret for `(data_dir, device_id)`.
     fn store_key(
         &self,
         data_dir: &Path,
         device_id: &str,
         key_pem: &str,
     ) -> Result<(), WorkspaceError>;
+
+    /// Removes a stored secret for `(data_dir, device_id)`, succeeding when it
+    /// is already absent.
+    fn delete_key(&self, data_dir: &Path, device_id: &str) -> Result<(), WorkspaceError>;
 }
 
 /// Ephemeral in-process key store used by unit/integration tests and read-only
@@ -108,6 +111,16 @@ impl DeviceKeyStore for MemoryKeyStore {
         );
         Ok(())
     }
+
+    fn delete_key(&self, data_dir: &Path, device_id: &str) -> Result<(), WorkspaceError> {
+        validate_device_token(device_id)?;
+        let mut guard = self
+            .entries
+            .lock()
+            .map_err(|_| WorkspaceError::Database("sync key store mutex poisoned".into()))?;
+        guard.remove(&(data_dir.to_path_buf(), device_id.to_string()));
+        Ok(())
+    }
 }
 
 /// Production OS-backed key store: macOS Keychain or Windows DPAPI.
@@ -132,6 +145,11 @@ impl DeviceKeyStore for SystemKeyStore {
     ) -> Result<(), WorkspaceError> {
         validate_device_token(device_id)?;
         os_store::store_key(data_dir, device_id, key_pem)
+    }
+
+    fn delete_key(&self, data_dir: &Path, device_id: &str) -> Result<(), WorkspaceError> {
+        validate_device_token(device_id)?;
+        os_store::delete_key(data_dir, device_id)
     }
 }
 
@@ -210,8 +228,7 @@ mod os_store {
         })
     }
 
-    #[cfg(test)]
-    pub fn delete_key(device_id: &str) -> Result<(), WorkspaceError> {
+    pub fn delete_key(_data_dir: &Path, device_id: &str) -> Result<(), WorkspaceError> {
         use security_framework::passwords::delete_generic_password_options;
         match delete_generic_password_options(query_options(device_id)) {
             Ok(()) => Ok(()),
@@ -412,6 +429,16 @@ mod os_store {
         }
         Ok(())
     }
+
+    pub fn delete_key(data_dir: &Path, device_id: &str) -> Result<(), WorkspaceError> {
+        match fs::remove_file(key_file_path(data_dir, device_id)) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(WorkspaceError::Database(format!(
+                "sync key store: cannot delete DPAPI key file: {err}"
+            ))),
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -481,6 +508,16 @@ mod os_store {
         }
         Ok(())
     }
+
+    pub fn delete_key(data_dir: &Path, device_id: &str) -> Result<(), WorkspaceError> {
+        match fs::remove_file(key_file_path(data_dir, device_id)) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(WorkspaceError::Database(format!(
+                "sync key store: cannot delete key file: {err}"
+            ))),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -544,7 +581,7 @@ mod tests {
             .unwrap();
         let loaded = store.load_key(dir, &device_id).unwrap().unwrap();
         assert!(loaded.contains("BEGIN PRIVATE KEY"));
-        os_store::delete_key(&device_id).unwrap();
+        os_store::delete_key(dir, &device_id).unwrap();
         assert!(store.load_key(dir, &device_id).unwrap().is_none());
     }
 }

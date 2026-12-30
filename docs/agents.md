@@ -34,16 +34,16 @@ save something to MySpace or read from it.
 
 ## Where it works
 
-- **Works:** any agent that runs on a computer with MySpace installed and can start a local
-  MCP server over stdio: Claude Desktop, Claude Code, Codex, Cursor, Windsurf, VS Code
-  (Copilot), Gemini CLI, LM Studio, and others.
-- **Does not work yet:** agents that run elsewhere and cannot start programs on your
-  computer: ChatGPT and other cloud chats, a bot on a remote server (e.g. Hermes reached
-  through Telegram). They need a network inbox, which is planned: the agent drops items
-  into it and MySpace picks them up when your computer is on. If such an agent runs on the
-  same computer as MySpace, it connects like any other.
-- **Other devices:** what an agent adds on one computer reaches your other devices through
-  LAN sync while the app runs there.
+- **Works locally (stdio MCP):** any agent that runs on a computer with MySpace installed and
+  can start a local MCP server over stdio: Claude Desktop, Claude Code, Codex, Cursor,
+  Windsurf, VS Code (Copilot), Gemini CLI, LM Studio, and others.
+- **Works remotely (Remote Network Inbox, `ADR-0014`):** cloud chats (ChatGPT Actions) and
+  bots/agents on a remote server (e.g. `Hermes` on a VPS, or messages/files forwarded to a
+  private Telegram bot while your computer is off). Deploy the zero-dependency relay in
+  [`relay/README.md`](../relay/README.md) (`~30 KB` Python 3 stdlib + `systemd`, no Docker)
+  and connect MySpace Desktop via **`Agents → Remote Inbox (Cloud & Telegram)`**.
+- **Other devices:** what an agent or the Remote Inbox adds on one computer reaches your other
+  devices through LAN sync while the app runs there.
 
 ## Connect a host
 

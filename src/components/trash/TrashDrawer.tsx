@@ -19,6 +19,8 @@ interface TrashDrawerProps {
   onOpenDevices?: () => void;
   /** Open the "Connect Agent (MCP)" dialog. */
   onConnectAgent?: () => void;
+  /** Open the "Remote Inbox (Cloud & Telegram)" dialog tab. */
+  onOpenRemoteInbox?: () => void;
   /** Run a manual update check (desktop builds only; the result shows in the update banner). */
   onCheckForUpdates?: () => void;
   /** The app version (build-time `__APP_VERSION__`), shown under the footer actions. */
@@ -55,6 +57,7 @@ export function TrashDrawer({
   onRestoreFromBackup,
   onOpenDevices,
   onConnectAgent,
+  onOpenRemoteInbox,
   onCheckForUpdates,
   appVersion,
 }: TrashDrawerProps) {
@@ -178,6 +181,16 @@ export function TrashDrawer({
             Connect agent…
           </button>
         )}
+        {onOpenRemoteInbox && (
+          <button
+            type="button"
+            className="trash-drawer__menu-item trash-drawer__inbox"
+            data-testid="trash-drawer-inbox"
+            onClick={onOpenRemoteInbox}
+          >
+            Remote Inbox…
+          </button>
+        )}
         {onCheckForUpdates && (
           <button
             type="button"
@@ -188,7 +201,11 @@ export function TrashDrawer({
             Check for updates…
           </button>
         )}
-        {(onRestoreFromBackup || onOpenDevices || onConnectAgent || onCheckForUpdates) && (
+        {(onRestoreFromBackup ||
+          onOpenDevices ||
+          onConnectAgent ||
+          onOpenRemoteInbox ||
+          onCheckForUpdates) && (
           <div className="trash-drawer__divider" role="separator" />
         )}
         <button

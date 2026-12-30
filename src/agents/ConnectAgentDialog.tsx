@@ -11,11 +11,15 @@ import {
   hostConfigPathHint,
   type McpHostTab,
 } from "./mcp-config";
+import { RemoteInboxPanel } from "./RemoteInboxPanel";
 import "./connect-agent-dialog.css";
+
+export type AgentDialogMode = "local" | "inbox";
 
 export interface ConnectAgentDialogProps {
   gateway: WorkspaceGateway;
   onClose: () => void;
+  initialMode?: AgentDialogMode;
 }
 
 const HOST_TABS: ReadonlyArray<{ id: McpHostTab; label: string }> = [
@@ -43,7 +47,12 @@ function snippetForTab(tab: McpHostTab, info: McpConnectionInfo): string {
  * Cursor, Windsurf, VS Code) to this installation's built-in stdio MCP server
  * (`myspace --mcp`), resolved live from `current_exe()`.
  */
-export function ConnectAgentDialog({ gateway, onClose }: ConnectAgentDialogProps) {
+export function ConnectAgentDialog({
+  gateway,
+  onClose,
+  initialMode = "local",
+}: ConnectAgentDialogProps) {
+  const [mode, setMode] = useState<AgentDialogMode>(initialMode);
   const [info, setInfo] = useState<McpConnectionInfo | null>(null);
   const [tab, setTab] = useState<McpHostTab>("json");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -115,93 +124,130 @@ export function ConnectAgentDialog({ gateway, onClose }: ConnectAgentDialogProps
         </button>
       </div>
 
-      <section className="connect-agent-dialog__section" aria-label="Quick setup prompt">
-        <h3 className="connect-agent-dialog__heading">1-step prompt for coding agents</h3>
-        <p className="connect-agent-dialog__hint">
-          Paste into Claude Code, Codex, or Cursor — the agent will add MySpace to its own MCP
-          config using this app&apos;s exact path.
-        </p>
+      <div className="connect-agent-dialog__modes" role="tablist" aria-label="Agent connection mode">
         <button
           type="button"
-          className="connect-agent-dialog__button connect-agent-dialog__button--primary"
-          data-testid="copy-agent-prompt"
-          disabled={!info}
-          onClick={() => void handleCopy("prompt", prompt)}
+          role="tab"
+          aria-selected={mode === "local"}
+          data-testid="agents-mode-local"
+          className={
+            mode === "local"
+              ? "connect-agent-dialog__mode connect-agent-dialog__mode--active"
+              : "connect-agent-dialog__mode"
+          }
+          onClick={() => setMode("local")}
         >
-          {copiedKey === "prompt" ? "Copied prompt" : "Copy prompt for agent"}
+          Local MCP (stdio)
         </button>
-      </section>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "inbox"}
+          data-testid="agents-mode-inbox"
+          className={
+            mode === "inbox"
+              ? "connect-agent-dialog__mode connect-agent-dialog__mode--active"
+              : "connect-agent-dialog__mode"
+          }
+          onClick={() => setMode("inbox")}
+        >
+          Remote Inbox (Cloud &amp; Telegram)
+        </button>
+      </div>
 
-      <section className="connect-agent-dialog__section" aria-label="Manual configuration">
-        <div className="connect-agent-dialog__row-between">
-          <h3 className="connect-agent-dialog__heading">Manual host config</h3>
-          <button
-            type="button"
-            className="connect-agent-dialog__button"
-            data-testid="copy-mcp-snippet"
-            disabled={!info}
-            onClick={() => void handleCopy(`tab:${tab}`, snippet)}
-          >
-            {copiedKey === `tab:${tab}` ? "Copied" : "Copy config"}
-          </button>
-        </div>
+      {mode === "inbox" ? (
+        <RemoteInboxPanel gateway={gateway} />
+      ) : (
+        <>
+          <section className="connect-agent-dialog__section" aria-label="Quick setup prompt">
+            <h3 className="connect-agent-dialog__heading">1-step prompt for coding agents</h3>
+            <p className="connect-agent-dialog__hint">
+              Paste into Claude Code, Codex, or Cursor — the agent will add MySpace to its own MCP
+              config using this app&apos;s exact path.
+            </p>
+            <button
+              type="button"
+              className="connect-agent-dialog__button connect-agent-dialog__button--primary"
+              data-testid="copy-agent-prompt"
+              disabled={!info}
+              onClick={() => void handleCopy("prompt", prompt)}
+            >
+              {copiedKey === "prompt" ? "Copied prompt" : "Copy prompt for agent"}
+            </button>
+          </section>
 
-        <div className="connect-agent-dialog__tabs" role="tablist" aria-label="Agent host format">
-          {HOST_TABS.map((item) => {
-            const active = item.id === tab;
-            return (
+          <section className="connect-agent-dialog__section" aria-label="Manual configuration">
+            <div className="connect-agent-dialog__row-between">
+              <h3 className="connect-agent-dialog__heading">Manual host config</h3>
               <button
-                key={item.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`mcp-tab-${item.id}`}
-                className={
-                  active
-                    ? "connect-agent-dialog__tab connect-agent-dialog__tab--active"
-                    : "connect-agent-dialog__tab"
-                }
-                onClick={() => setTab(item.id)}
+                className="connect-agent-dialog__button"
+                data-testid="copy-mcp-snippet"
+                disabled={!info}
+                onClick={() => void handleCopy(`tab:${tab}`, snippet)}
               >
-                {item.label}
+                {copiedKey === `tab:${tab}` ? "Copied" : "Copy config"}
               </button>
-            );
-          })}
-        </div>
+            </div>
 
-        <pre className="connect-agent-dialog__code" data-testid="mcp-config-snippet">
-          <code>{info ? snippet : "Loading…"}</code>
-        </pre>
+            <div className="connect-agent-dialog__tabs" role="tablist" aria-label="Agent host format">
+              {HOST_TABS.map((item) => {
+                const active = item.id === tab;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`mcp-tab-${item.id}`}
+                    className={
+                      active
+                        ? "connect-agent-dialog__tab connect-agent-dialog__tab--active"
+                        : "connect-agent-dialog__tab"
+                    }
+                    onClick={() => setTab(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
 
-        {info && (
-          <p className="connect-agent-dialog__hint" data-testid="mcp-config-hint">
-            {hostConfigPathHint(tab, info.platform)}
-          </p>
-        )}
-      </section>
+            <pre className="connect-agent-dialog__code" data-testid="mcp-config-snippet">
+              <code>{info ? snippet : "Loading…"}</code>
+            </pre>
 
-      <section className="connect-agent-dialog__section" aria-label="Executable path">
-        <h3 className="connect-agent-dialog__heading">App executable</h3>
-        <div className="connect-agent-dialog__path-row">
-          <code className="connect-agent-dialog__path" data-testid="mcp-binary-path">
-            {info?.command ?? "…"}
-          </code>
-          <button
-            type="button"
-            className="connect-agent-dialog__button"
-            data-testid="copy-mcp-binary"
-            disabled={!info}
-            onClick={() => info && void handleCopy("binary", info.command)}
-          >
-            {copiedKey === "binary" ? "Copied" : "Copy path"}
-          </button>
-        </div>
-      </section>
+            {info && (
+              <p className="connect-agent-dialog__hint" data-testid="mcp-config-hint">
+                {hostConfigPathHint(tab, info.platform)}
+              </p>
+            )}
+          </section>
 
-      {error && (
-        <p className="connect-agent-dialog__error" data-testid="connect-agent-error">
-          {error}
-        </p>
+          <section className="connect-agent-dialog__section" aria-label="Executable path">
+            <h3 className="connect-agent-dialog__heading">App executable</h3>
+            <div className="connect-agent-dialog__path-row">
+              <code className="connect-agent-dialog__path" data-testid="mcp-binary-path">
+                {info?.command ?? "…"}
+              </code>
+              <button
+                type="button"
+                className="connect-agent-dialog__button"
+                data-testid="copy-mcp-binary"
+                disabled={!info}
+                onClick={() => info && void handleCopy("binary", info.command)}
+              >
+                {copiedKey === "binary" ? "Copied" : "Copy path"}
+              </button>
+            </div>
+          </section>
+
+          {error && (
+            <p className="connect-agent-dialog__error" data-testid="connect-agent-error">
+              {error}
+            </p>
+          )}
+        </>
       )}
     </div>
   );

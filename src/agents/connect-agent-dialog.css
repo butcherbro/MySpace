@@ -159,3 +159,112 @@
   font: 400 12px/1.4 var(--font-ui);
   color: var(--danger);
 }
+
+.connect-agent-dialog__modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 6px;
+  border: 1px solid var(--edge-subtle);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+}
+
+.connect-agent-dialog__mode {
+  padding: 5px 8px;
+  border: none;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  color: var(--ink-secondary);
+  font: 500 11.5px/1.2 var(--font-ui);
+  cursor: pointer;
+}
+
+.connect-agent-dialog__mode:hover {
+  color: var(--ink);
+}
+
+.connect-agent-dialog__mode--active {
+  background: var(--paper-raised);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.remote-inbox__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 12px/1.2 var(--font-ui);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.remote-inbox__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.remote-inbox__label {
+  font: 500 11.5px/1.2 var(--font-ui);
+  color: var(--ink-secondary);
+}
+
+.remote-inbox__input,
+.remote-inbox__select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--edge-subtle);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 12px/1.35 var(--font-ui);
+}
+
+.remote-inbox__checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font: 400 11.5px/1.3 var(--font-ui);
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.remote-inbox__badge {
+  padding: 2px 6px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--ink) 8%, var(--paper));
+  font: 500 10.5px/1.2 var(--font-ui);
+  color: var(--ink-secondary);
+}
+
+.remote-inbox__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.remote-inbox__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.remote-inbox__status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 10px;
+  font: 400 11.5px/1.35 var(--font-ui);
+  color: var(--ink-secondary);
+}
+
+.remote-inbox__notice {
+  margin: 8px 0 0;
+  font: 400 12px/1.4 var(--font-ui);
+  color: var(--ink);
+}

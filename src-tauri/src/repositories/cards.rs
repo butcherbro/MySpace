@@ -1086,6 +1086,7 @@ pub fn create_link_batch(
         &CreateItemBatchInput {
             idempotency_key: input.idempotency_key.clone(),
             board_id: input.board_id.clone(),
+            unsorted: false,
             items: input
                 .links
                 .iter()
@@ -1110,6 +1111,7 @@ const BATCH_NOTE_LONG_CHARS: usize = 400;
 /// `NOTE_AUTO_MAX_HEIGHT`: a longer note scrolls inside the card.
 const BATCH_NOTE_MAX_HEIGHT: f64 = 720.0;
 const BATCH_IMAGE_WIDTH: f64 = 320.0;
+const BATCH_FILE_SIZE: (f64, f64) = (260.0, 140.0);
 
 /// Note frame for `text`: the paste width rule plus a height estimated from the
 /// wrapped line count. The card auto-grows on first render if the estimate is
@@ -1161,10 +1163,22 @@ fn batch_item_size(tx: &Connection, item: &BatchItem) -> Result<(f64, f64), Work
             };
             batch_image_size(asset_width, asset_height)
         }
+        BatchItem::File { asset_id, .. } => {
+            let exists: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM assets WHERE id = ?1",
+                [asset_id.as_str()],
+                |r| r.get(0),
+            )?;
+            if exists == 0 {
+                return Err(WorkspaceError::NotFound(asset_id.clone()));
+            }
+            BATCH_FILE_SIZE
+        }
     })
 }
 
 /// Inserts the `cards` row every batch item starts with.
+#[allow(clippy::too_many_arguments)]
 fn insert_batch_card(
     tx: &Connection,
     id: &str,
@@ -1172,12 +1186,13 @@ fn insert_batch_card(
     kind: &str,
     frame: &Frame,
     z_index: i64,
+    unsorted: bool,
     now: i64,
 ) -> Result<(), WorkspaceError> {
     frame.validate()?;
     tx.execute(
-        "INSERT INTO cards (id, board_id, kind, x, y, width, height, z_index, revision, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?9)",
+        "INSERT INTO cards (id, board_id, kind, x, y, width, height, z_index, unsorted, revision, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10, ?10)",
         params![
             id,
             board_id,
@@ -1187,6 +1202,7 @@ fn insert_batch_card(
             frame.width,
             frame.height,
             z_index,
+            i64::from(unsorted),
             now,
         ],
     )?;
@@ -1230,7 +1246,11 @@ pub fn create_item_batch(
         .iter()
         .map(|item| batch_item_size(&tx, item))
         .collect::<Result<Vec<_>, _>>()?;
-    let spots = Placer::for_board(&tx, &input.board_id)?.place_group(&sizes, GROUP_COLUMNS);
+    let spots = if input.unsorted {
+        vec![(0.0, 0.0); sizes.len()]
+    } else {
+        Placer::for_board(&tx, &input.board_id)?.place_group(&sizes, GROUP_COLUMNS)
+    };
     let to_json = |doc: &serde_json::Value| {
         serde_json::to_string(doc).map_err(|e| WorkspaceError::Database(e.to_string()))
     };
@@ -1250,7 +1270,16 @@ pub fn create_item_batch(
                     width,
                     height,
                 };
-                insert_batch_card(&tx, id, &input.board_id, "embed", &frame, z_index, now)?;
+                insert_batch_card(
+                    &tx,
+                    id,
+                    &input.board_id,
+                    "embed",
+                    &frame,
+                    z_index,
+                    input.unsorted,
+                    now,
+                )?;
                 // A user comment becomes the link's description body (authoritative).
                 let description = description.trim();
                 let description_doc = if description.is_empty() {
@@ -1282,7 +1311,16 @@ pub fn create_item_batch(
                     width,
                     height,
                 };
-                insert_batch_card(&tx, id, &input.board_id, "note", &frame, z_index, now)?;
+                insert_batch_card(
+                    &tx,
+                    id,
+                    &input.board_id,
+                    "note",
+                    &frame,
+                    z_index,
+                    input.unsorted,
+                    now,
+                )?;
                 let document = lines_to_document(text);
                 tx.execute(
                     "INSERT INTO note_cards (card_id, document_json, plain_text) VALUES (?1, ?2, ?3)",
@@ -1300,7 +1338,16 @@ pub fn create_item_batch(
                     width,
                     height,
                 };
-                insert_batch_card(&tx, id, &input.board_id, "image", &frame, z_index, now)?;
+                insert_batch_card(
+                    &tx,
+                    id,
+                    &input.board_id,
+                    "image",
+                    &frame,
+                    z_index,
+                    input.unsorted,
+                    now,
+                )?;
                 let caption_doc = lines_to_document(caption.trim());
                 tx.execute(
                     "INSERT INTO image_cards (card_id, asset_id, caption_json, caption_plain_text)
@@ -1310,6 +1357,43 @@ pub fn create_item_batch(
                         asset_id,
                         to_json(&caption_doc)?,
                         document_to_plain_text(&caption_doc)
+                    ],
+                )?;
+            }
+            BatchItem::File {
+                id,
+                asset_id,
+                file_name,
+                mime_type,
+                preview_text,
+                preview_asset_id,
+            } => {
+                let frame = Frame {
+                    x,
+                    y,
+                    width,
+                    height,
+                };
+                insert_batch_card(
+                    &tx,
+                    id,
+                    &input.board_id,
+                    "file",
+                    &frame,
+                    z_index,
+                    input.unsorted,
+                    now,
+                )?;
+                tx.execute(
+                    "INSERT INTO file_cards (card_id, asset_id, mime_type, preview_text, source_path, preview_asset_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        id,
+                        asset_id,
+                        mime_type,
+                        preview_text,
+                        file_name,
+                        preview_asset_id.as_deref()
                     ],
                 )?;
             }

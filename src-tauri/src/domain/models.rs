@@ -1239,23 +1239,39 @@ pub enum BatchItem {
         #[serde(default)]
         caption: String,
     },
+    #[serde(rename_all = "camelCase")]
+    File {
+        id: String,
+        asset_id: String,
+        file_name: String,
+        mime_type: String,
+        #[serde(default)]
+        preview_text: String,
+        #[serde(default)]
+        preview_asset_id: Option<String>,
+    },
 }
 
 impl BatchItem {
     pub fn id(&self) -> &str {
         match self {
-            Self::Link { id, .. } | Self::Note { id, .. } | Self::Image { id, .. } => id,
+            Self::Link { id, .. }
+            | Self::Note { id, .. }
+            | Self::Image { id, .. }
+            | Self::File { id, .. } => id,
         }
     }
 }
 
-/// Input for creating a mixed batch of cards (links, notes, images) in one
-/// durable operation: one transaction, one idempotency key, one undo unit.
+/// Input for creating a mixed batch of cards (links, notes, images, files) in
+/// one durable operation: one transaction, one idempotency key, one undo unit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateItemBatchInput {
     pub idempotency_key: String,
     pub board_id: String,
+    #[serde(default)]
+    pub unsorted: bool,
     pub items: Vec<BatchItem>,
 }
 

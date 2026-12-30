@@ -558,6 +558,46 @@ pub fn stage_file_card_asset(
     )
 }
 
+/// Stages already-downloaded File Card bytes into `asset_dir`, preserving a
+/// canonical lowercase extension from `file_name` (or `.bin` when unsafe/absent)
+/// so Markdown, HTML, PDF, and text previews render identically to local files.
+pub fn stage_file_bytes(
+    asset_dir: &Path,
+    file_name: &str,
+    mime_type: &str,
+    bytes: &[u8],
+) -> Result<StagedAsset, WorkspaceError> {
+    let id = uuid::Uuid::now_v7().to_string();
+    let extension = Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .filter(|e| is_canonical_asset_file(&id, &format!("{id}.{e}")))
+        .unwrap_or_else(|| "bin".to_string());
+    let relative = format!("{id}.{extension}");
+    let dest = asset_dir.join(&relative);
+
+    fs::create_dir_all(asset_dir)
+        .map_err(|e| WorkspaceError::Database(format!("cannot create asset dir: {e}")))?;
+    fs::write(&dest, bytes)
+        .map_err(|e| WorkspaceError::Database(format!("cannot store file bytes: {e}")))?;
+
+    Ok(StagedAsset {
+        asset: AssetDto {
+            id,
+            file_name: file_name.to_string(),
+            mime_type: mime_type.to_string(),
+            width: None,
+            height: None,
+            size_bytes: bytes.len() as i64,
+            file_path: relative,
+            sha256: Some(sha256_hex(bytes)),
+            blob_available: Some(true),
+        },
+        file_abs: dest,
+    })
+}
+
 /// Inserts an asset metadata row. Runs on the caller's connection or transaction,
 /// so the caller owns the atomicity boundary.
 /// Persists `asset.sha256` (set by every `stage_*` function; `None` leaves the

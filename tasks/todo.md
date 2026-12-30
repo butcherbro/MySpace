@@ -934,7 +934,7 @@ M3 Max, release-сборка, код `main` (f443eb4). В норме: снапш
 ### 3. Агенты и удалённый Inbox
 - [x] **3.1 Кнопка «Подключить агента» в UI** (закрыто 2026-12-30 в `3e2d47f`, `0.3.4`) — пилюля `Agents` в топ-баре + пункт `Connect agent…` в меню с реальным путём `current_exe()` и автокопированием конфигов для Claude, Codex, Cursor, VS Code и промпта агенту.
 - [ ] **3.2 Проверка `myspace.exe --mcp` на живой Windows release-сборке** (шаг 4 из `docs/agents.md`).
-- [ ] **3.3 ADR + сетевой «Входящие» (Inbox)** для облачных агентов и серверного Telegram-бота.
+- [x] **3.3 ADR + сетевой «Входящие» (Inbox)** (закрыто 2026-12-30 в `a8e06c3` / `f1c493e` / `59847cf`, `0.3.6`) — `docs/decisions/0014-remote-network-inbox.md`, однофайловый VPS-релей без Docker (`relay/myspace-inbox-relay.py` + `systemd`, HTTP API + Telegram long-polling, лимит диска `MAX_QUEUE_MB=100` и мгновенное удаление блобов по `ack`), фоновый Rust-клиент `src-tauri/src/inbox/` с хранением `PULL_TOKEN` в macOS Keychain / Windows DPAPI и UI-вкладка `Remote Inbox (Cloud & Telegram)` с выбором целевой доски (`Inbox` по умолчанию) и режима размещения (`canvas` / `unsorted`).
 
 ### 4. Надёжность, безопасность и уборка
 - [x] **4.1 Состояние «Ожидание файла…»** (закрыто 2026-12-30 в `ded4e88` / `017d8de`, `0.3.4`) — `AssetDto.blobAvailable` и плашка `Waiting for file…` для картинок, файлов, превью ссылок и обложек досок до докачки блоба по LAN с автопереходом на `sync-applied`.

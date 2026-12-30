@@ -2,6 +2,7 @@ pub mod app;
 pub mod commands;
 pub mod db;
 pub mod domain;
+pub mod inbox;
 pub mod mcp;
 pub mod repositories;
 pub mod services;
@@ -169,6 +170,10 @@ pub fn run() {
                         lan: None,
                         error: Some("the workspace is not open".into()),
                     });
+                    app.manage(commands::inbox::RemoteInboxManagedState {
+                        service: None,
+                        error: Some("the workspace is not open".into()),
+                    });
                     return Ok(());
                 }
             };
@@ -198,6 +203,23 @@ pub fn run() {
                         error: Some(error.to_string()),
                     }
                 }
+            });
+
+            // Remote Network Inbox (ADR-0014): outbound pull loop when enabled.
+            let inbox_events = std::sync::Arc::new(commands::inbox::TauriInboxEvents(
+                app.handle().clone(),
+            ));
+            let inbox_workspace = workspace.clone();
+            let inbox_service = tauri::async_runtime::block_on(async move {
+                inbox::RemoteInboxService::start(
+                    inbox_workspace,
+                    inbox::RemoteInboxConfig::default(),
+                    inbox_events,
+                )
+            });
+            app.manage(commands::inbox::RemoteInboxManagedState {
+                service: Some(inbox_service),
+                error: None,
             });
 
             // Startup maintenance runs after the window is up, on the writer
@@ -245,6 +267,7 @@ pub fn run() {
             commands::error_reports::record_error_report,
             commands::boards::load_board_snapshot,
             commands::boards::get_home_board,
+            commands::boards::list_boards,
             commands::boards::save_viewport,
             commands::boards::get_board_change_seq,
             commands::boards::create_child_board,
@@ -313,6 +336,10 @@ pub fn run() {
             commands::sync::sync_pair_with,
             commands::sync::sync_unpair,
             commands::sync::sync_now,
+            commands::inbox::get_inbox_state,
+            commands::inbox::save_inbox_settings,
+            commands::inbox::test_inbox_connection,
+            commands::inbox::pull_inbox_now,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

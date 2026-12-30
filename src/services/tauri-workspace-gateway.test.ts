@@ -529,4 +529,38 @@ describe("TauriWorkspaceGateway", () => {
     expect(invokeMock).toHaveBeenCalledWith("get_mcp_connection_info", {});
     expect(result).toEqual(info);
   });
+
+  it("maps Remote Inbox and listBoards commands to Tauri invoke", async () => {
+    const gw = new TauriWorkspaceGateway();
+
+    invokeMock.mockResolvedValue([]);
+    await gw.listBoards();
+    expect(invokeMock).toHaveBeenCalledWith("list_boards", {});
+
+    invokeMock.mockResolvedValue({ enabled: false });
+    await gw.getInboxState();
+    expect(invokeMock).toHaveBeenCalledWith("get_inbox_state", {});
+
+    const settings = {
+      enabled: true,
+      relayUrl: "https://inbox.example.com",
+      pullToken: "tok",
+      targetBoardId: null,
+      placement: "canvas" as const,
+      allowInsecureHttp: false,
+    };
+    await gw.saveInboxSettings(settings);
+    expect(invokeMock).toHaveBeenCalledWith("save_inbox_settings", { input: settings });
+
+    const testInput = {
+      relayUrl: "https://inbox.example.com",
+      pullToken: "tok",
+      allowInsecureHttp: false,
+    };
+    await gw.testInboxConnection(testInput);
+    expect(invokeMock).toHaveBeenCalledWith("test_inbox_connection", { input: testInput });
+
+    await gw.pullInboxNow();
+    expect(invokeMock).toHaveBeenCalledWith("pull_inbox_now", {});
+  });
 });

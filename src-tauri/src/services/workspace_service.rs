@@ -403,6 +403,50 @@ impl WorkspaceService {
         Self::import_image_bytes(ws, &file_name, &response.bytes)
     }
 
+    /// Stores arbitrary non-image file bytes as a managed asset (deduplicating
+    /// by SHA-256) and returns `(asset, inline_preview_text)` for a File Card.
+    pub fn import_file_bytes(
+        ws: &Workspace,
+        file_name: &str,
+        mime_type: &str,
+        bytes: &[u8],
+    ) -> Result<(AssetDto, String), WorkspaceError> {
+        let assets_dir = ws.paths().assets_dir();
+        let asset = if let Some(existing) = find_by_content(ws, &asset_service::sha256_hex(bytes))?
+        {
+            existing
+        } else {
+            let staged = asset_service::stage_file_bytes(&assets_dir, file_name, mime_type, bytes)?;
+            record_staged(ws, staged)?
+        };
+        let lower = file_name.to_ascii_lowercase();
+        let preview = if lower.ends_with(".zip") {
+            "(zip archive)".to_string()
+        } else if matches!(
+            lower.rsplit('.').next(),
+            Some(
+                "doc"
+                    | "docx"
+                    | "xls"
+                    | "xlsx"
+                    | "ppt"
+                    | "pptx"
+                    | "pdf"
+                    | "pages"
+                    | "numbers"
+                    | "key"
+                    | "odt"
+                    | "ods"
+                    | "odp"
+            )
+        ) {
+            "(office document)".to_string()
+        } else {
+            asset_service::read_text_preview(&assets_dir, &asset, 8 * 1024)
+        };
+        Ok((asset, preview))
+    }
+
     /// Trashes all cards of an agent batch as one undo unit. Returns the trash
     /// batch id used, or NotFound if the agent batch id is unknown.
     pub fn trash_link_batch(

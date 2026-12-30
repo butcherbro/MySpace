@@ -772,6 +772,7 @@ export interface WorkspaceGateway {
    */
   getStartupFailure(): Promise<StartupFailure | null>;
   getHomeBoard(): Promise<BoardSummary>;
+  listBoards(): Promise<BoardSummary[]>;
   loadBoardSnapshot(boardId: string): Promise<BoardSnapshot>;
   readCard(cardId: string): Promise<CardDto>;
   getBoardChangeSeq(boardId: string): Promise<BoardChangeSeq>;
@@ -878,6 +879,64 @@ export interface WorkspaceGateway {
   onSyncState(handler: (state: SyncState) => void): Promise<() => void>;
   /** `sync-applied` event: local board ids whose content changed. */
   onSyncApplied(handler: (boardIds: string[]) => void): Promise<() => void>;
+
+  // ---- Remote Network Inbox (ADR-0014) ------------------------------------
+  getInboxState(): Promise<InboxState>;
+  saveInboxSettings(input: SaveInboxSettingsInput): Promise<InboxState>;
+  testInboxConnection(input: TestInboxConnectionInput): Promise<RelayStatusDto>;
+  pullInboxNow(): Promise<InboxPullReport>;
+  onInboxState(handler: (state: InboxState) => void): Promise<() => void>;
+}
+
+export type InboxPlacementMode = "canvas" | "unsorted";
+
+export interface InboxState {
+  enabled: boolean;
+  relayUrl: string;
+  hasToken: boolean;
+  targetBoardId: string | null;
+  placement: InboxPlacementMode;
+  allowInsecureHttp: boolean;
+  pulling: boolean;
+  lastPullAt: number | null;
+  lastPulledCount: number;
+  totalPulledCount: number;
+  pendingOnRelay: number | null;
+  relayTelegramEnabled: boolean | null;
+  relayUsedBytes: number | null;
+  relayMaxBytes: number | null;
+  lastError: string | null;
+}
+
+export interface SaveInboxSettingsInput {
+  enabled: boolean;
+  relayUrl: string;
+  /** `undefined` / `null` keeps stored token; `""` clears it; non-empty replaces it. */
+  pullToken?: string | null;
+  targetBoardId: string | null;
+  placement: InboxPlacementMode;
+  allowInsecureHttp: boolean;
+}
+
+export interface TestInboxConnectionInput {
+  relayUrl: string;
+  pullToken?: string | null;
+  allowInsecureHttp: boolean;
+}
+
+export interface RelayStatusDto {
+  ok: boolean;
+  pendingCount: number;
+  usedBytes: number;
+  maxBytes: number;
+  telegramEnabled: boolean;
+}
+
+export interface InboxPullReport {
+  pulledCount: number;
+  pendingCount: number;
+  touchedBoards: string[];
+  state: InboxState;
 }
 
 /** One paired device (ADR-0011 S3). Times are unix milliseconds. */

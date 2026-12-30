@@ -41,7 +41,12 @@ import type {
   FilesystemAliasDto,
   FolderPreviewDto,
   ImportAssetInput,
+  InboxPullReport,
+  InboxState,
   McpConnectionInfo,
+  RelayStatusDto,
+  SaveInboxSettingsInput,
+  TestInboxConnectionInput,
   MoveBoardInput,
   MoveCardInput,
   MoveCardsInput,
@@ -224,6 +229,10 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
 
   getHomeBoard(): Promise<BoardSummary> {
     return Promise.resolve({ ...this.board });
+  }
+
+  listBoards(): Promise<BoardSummary[]> {
+    return Promise.resolve(Array.from(this.boards.values()).map((b) => ({ ...b })));
   }
 
   /**
@@ -2596,6 +2605,136 @@ export class MockWorkspaceGateway implements WorkspaceGateway {
   /** Test hook: simulates the backend's `sync-applied` event. */
   emitSyncApplied(boardIds: string[]): void {
     for (const listener of this.syncAppliedListeners) listener([...boardIds]);
+  }
+
+  private inboxToken: string | null = null;
+  private inboxStateListeners = new Set<(state: InboxState) => void>();
+  private inboxConfig: Omit<InboxState, "hasToken"> = {
+    enabled: false,
+    relayUrl: "",
+    targetBoardId: null,
+    placement: "canvas",
+    allowInsecureHttp: false,
+    pulling: false,
+    lastPullAt: null,
+    lastPulledCount: 0,
+    totalPulledCount: 0,
+    pendingOnRelay: null,
+    relayTelegramEnabled: null,
+    relayUsedBytes: null,
+    relayMaxBytes: null,
+    lastError: null,
+  };
+
+  private currentInboxState(): InboxState {
+    return {
+      ...this.inboxConfig,
+      hasToken: Boolean(this.inboxToken && this.inboxToken.trim().length > 0),
+    };
+  }
+
+  private emitInboxState(): void {
+    const snapshot = this.currentInboxState();
+    for (const listener of this.inboxStateListeners) listener(snapshot);
+  }
+
+  getInboxState(): Promise<InboxState> {
+    return Promise.resolve(this.currentInboxState());
+  }
+
+  saveInboxSettings(input: SaveInboxSettingsInput): Promise<InboxState> {
+    const cleanedUrl = input.relayUrl.trim().replace(/\/+$/, "");
+    if ((input.enabled || cleanedUrl.length > 0) && !/^https?:\/\//i.test(cleanedUrl)) {
+      return Promise.reject({
+        code: "constraint_violation",
+        message: "Invalid Relay URL: expected https:// or http://",
+      });
+    }
+    const nextToken =
+      input.pullToken === undefined || input.pullToken === null
+        ? this.inboxToken
+        : input.pullToken.trim() || null;
+    if (input.enabled && !nextToken) {
+      return Promise.reject({
+        code: "constraint_violation",
+        message: "Enter a Pull Token before enabling Remote Inbox",
+      });
+    }
+    this.inboxToken = nextToken;
+    this.inboxConfig = {
+      ...this.inboxConfig,
+      enabled: input.enabled,
+      relayUrl: cleanedUrl,
+      targetBoardId: input.targetBoardId || null,
+      placement: input.placement,
+      allowInsecureHttp: input.allowInsecureHttp,
+      lastError: null,
+    };
+    this.emitInboxState();
+    return Promise.resolve(this.currentInboxState());
+  }
+
+  testInboxConnection(input: TestInboxConnectionInput): Promise<RelayStatusDto> {
+    const cleanedUrl = input.relayUrl.trim();
+    if (!/^https?:\/\//i.test(cleanedUrl)) {
+      return Promise.reject({
+        code: "constraint_violation",
+        message: "Invalid Relay URL: expected https:// or http://",
+      });
+    }
+    const tok = input.pullToken?.trim() || this.inboxToken;
+    if (!tok) {
+      return Promise.reject({
+        code: "constraint_violation",
+        message: "Pull Token is required",
+      });
+    }
+    const status: RelayStatusDto = {
+      ok: true,
+      pendingCount: 0,
+      usedBytes: 0,
+      maxBytes: 100 * 1024 * 1024,
+      telegramEnabled: true,
+    };
+    this.inboxConfig = {
+      ...this.inboxConfig,
+      pendingOnRelay: status.pendingCount,
+      relayTelegramEnabled: status.telegramEnabled,
+      relayUsedBytes: status.usedBytes,
+      relayMaxBytes: status.maxBytes,
+    };
+    this.emitInboxState();
+    return Promise.resolve(status);
+  }
+
+  pullInboxNow(): Promise<InboxPullReport> {
+    if (!this.inboxConfig.relayUrl || !this.inboxToken) {
+      return Promise.reject({
+        code: "constraint_violation",
+        message: "Remote Inbox Pull Token is not set",
+      });
+    }
+    this.inboxConfig = {
+      ...this.inboxConfig,
+      lastPullAt: Date.now(),
+      lastPulledCount: 0,
+      pendingOnRelay: 0,
+      lastError: null,
+    };
+    this.emitInboxState();
+    return Promise.resolve({
+      pulledCount: 0,
+      pendingCount: 0,
+      touchedBoards: [],
+      state: this.currentInboxState(),
+    });
+  }
+
+  onInboxState(handler: (state: InboxState) => void): Promise<() => void> {
+    this.inboxStateListeners.add(handler);
+    return Promise.resolve(() => {
+      this.inboxStateListeners.delete(handler);
+    });
   }
 
   private buildBreadcrumbs(boardId: string) {

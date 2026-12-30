@@ -180,6 +180,7 @@ pub const OP_NAMES: &[&str] = &[
     "card.create_embed",
     "card.clone_file",
     "board.set_appearance",
+    "inbox.settings",
 ];
 
 /// One write, as data. See the module docs.
@@ -335,6 +336,9 @@ pub enum Mutation {
     /// `VACUUM` at startup when a compaction left the file mostly free
     /// (`sync::compact::vacuum_if_due`). Local-only; outside a transaction.
     VacuumIfDue,
+    /// Remote Network Inbox local configuration and status (`ADR-0014`).
+    /// LOCAL-ONLY (`local_meta` + OS Keychain / DPAPI).
+    RemoteInbox(crate::inbox::InboxWrite),
 }
 
 /// Payload of [`Mutation::CommitFileCard`].
@@ -557,6 +561,7 @@ impl Mutation {
             Self::ApplySyncChanges(_) => "sync.apply_changes",
             Self::CompactJournal => "sync.compact_journal",
             Self::VacuumIfDue => "maintenance.vacuum",
+            Self::RemoteInbox(_) => "inbox.settings",
         }
     }
 
@@ -624,7 +629,8 @@ impl Mutation {
             | Self::HashExistingAssets
             | Self::ApplySyncChanges(_)
             | Self::CompactJournal
-            | Self::VacuumIfDue => (K::Workspace, ""),
+            | Self::VacuumIfDue
+            | Self::RemoteInbox(_) => (K::Workspace, ""),
         }
     }
 
@@ -686,7 +692,8 @@ impl Mutation {
             | Self::RenameDevice { .. }
             | Self::SyncPeers(_)
             | Self::CompactJournal
-            | Self::VacuumIfDue => true,
+            | Self::VacuumIfDue
+            | Self::RemoteInbox(_) => true,
             Self::CreateNote(_)
             | Self::CreateImageCard(_)
             | Self::CreateEmbedCard(_)
@@ -859,6 +866,9 @@ impl Mutation {
             Self::SyncPeers(write) => {
                 crate::sync::peers::apply(conn, paths, write).map(Out::SyncPeers)
             }
+            Self::RemoteInbox(write) => {
+                crate::inbox::apply_write(conn, paths, write).map(|()| Out::Unit)
+            }
             Self::RefreshFilesystemAliasLocator {
                 card_id,
                 locator_blob,
@@ -1017,7 +1027,8 @@ group.create
 group.update
 card.create_embed
 card.clone_file
-board.set_appearance"
+board.set_appearance
+inbox.settings"
         );
     }
 
