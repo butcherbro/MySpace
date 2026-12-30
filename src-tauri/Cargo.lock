@@ -2642,7 +2642,7 @@ dependencies = [
 
 [[package]]
 name = "myspace"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "arboard",
  "aws-lc-sys",
